@@ -21,13 +21,24 @@ YOSYS	?= yosys
 SBY	?= sby
 BENDER	?= bender
 RM	?= rm -rf
+PYTHON	?= python3
+
+# SymbiYosys runs the Yosys named in its YOSYS environment variable. Ours may include a
+# host wrapper, e.g. `oseda yosys`, and `oseda` does not exist inside the container where
+# SymbiYosys runs. So YOSYS is kept out of the recipes' environment, and SymbiYosys uses
+# its own Yosys. $(YOSYS) still expands in recipes as usual.
+unexport YOSYS
 
 FORMAL_BUILDDIR ?= build
-FORMAL_FLIST := $(FORMAL_BUILDDIR)/cdc_reset_ctrlr.flist
+FORMAL_FLIST := $(FORMAL_BUILDDIR)/formal.flist
 
-all: fifo.check counter.check fall_through_register.check lzc.check \
-	cdc_reset_ctrlr_half.check cdc_reset_ctrlr_composed.check heaviside.check \
-	ecc.check
+# IPs checked against their canonical spec by pulp-formal, by module name.
+SPEC_IPS    := cc_lzc cc_heaviside cc_boxcar cc_onehot cc_popcount cc_binary_to_gray \
+	       cc_gray_to_binary
+SPEC_CHECKS := $(addsuffix .check,$(SPEC_IPS))
+
+all: fifo.check counter.check fall_through_register.check \
+	cdc_reset_ctrlr_half.check cdc_reset_ctrlr_composed.check ecc.check $(SPEC_CHECKS)
 
 $(FORMAL_BUILDDIR):
 	mkdir -p $@
@@ -54,12 +65,29 @@ fall_through_register.check: fall_through_register.sby ../src/cc_fall_through_re
 	$(SBY) -f $<
 	touch $@
 
-lzc.check: $(FORMAL_BUILDDIR)/lzc.check
+# pulp-formal is installed from its source directory, in editable mode, into its own
+# virtual environment with the dependencies declared in its pyproject.toml. Edits to its
+# sources take effect without reinstalling.
+PULP_FORMAL_DIR  := pulp-formal
+PULP_FORMAL_VENV := $(abspath $(FORMAL_BUILDDIR))/pulp-formal-venv
+PULP_FORMAL      := $(PULP_FORMAL_VENV)/bin/pulp-formal
 
-$(FORMAL_BUILDDIR)/lzc.check: lzc.sby ../src/cc_pkg.sv ../src/cc_lzc.sv \
-				cc_lzc_properties.sv cc_lzc_formal.sv | $(FORMAL_BUILDDIR)
-	$(SBY) -f -d $(FORMAL_BUILDDIR)/lzc $<
+$(PULP_FORMAL_VENV)/installed: $(PULP_FORMAL_DIR)/pyproject.toml | $(FORMAL_BUILDDIR)
+	$(PYTHON) -m venv $(PULP_FORMAL_VENV)
+	$(PULP_FORMAL_VENV)/bin/pip install -q --upgrade pip
+	$(PULP_FORMAL_VENV)/bin/pip install -q -e '$(PULP_FORMAL_DIR)[test]'
 	touch $@
+
+$(SPEC_CHECKS): %.check: $(FORMAL_FLIST) $(PULP_FORMAL_VENV)/installed | $(FORMAL_BUILDDIR)
+	$(PULP_FORMAL) prove $* --scope $*/scope.yaml --flist $(FORMAL_FLIST) \
+		--yosys "$(YOSYS)" --sby "$(SBY)" --builddir $(FORMAL_BUILDDIR)
+
+spec_checks: $(SPEC_CHECKS)
+
+# Tests of pulp-formal itself, with the same tool commands as the proofs. YOSYS is passed
+# explicitly, as it is not exported to recipes (see above).
+pulp_formal_test: $(PULP_FORMAL_VENV)/installed
+	cd $(PULP_FORMAL_DIR) && YOSYS="$(YOSYS)" SBY="$(SBY)" $(PULP_FORMAL_VENV)/bin/pytest
 
 cdc_reset_ctrlr_half.check: $(FORMAL_BUILDDIR)/cdc_reset_ctrlr_half.check
 
@@ -75,13 +103,6 @@ $(FORMAL_BUILDDIR)/cdc_reset_ctrlr_composed.check: cdc_reset_ctrlr_composed.sby 
 	$(SBY) -f -d $(FORMAL_BUILDDIR)/cdc_reset_ctrlr_composed $<
 	touch $@
 
-heaviside.check: $(FORMAL_BUILDDIR)/heaviside.check
-
-$(FORMAL_BUILDDIR)/heaviside.check: heaviside.sby ../src/cc_pkg.sv ../src/cc_heaviside.sv \
-				cc_heaviside_properties.sv cc_heaviside_formal.sv | $(FORMAL_BUILDDIR)
-	$(SBY) -f -d $(FORMAL_BUILDDIR)/heaviside $<
-	touch $@
-
 ecc.check: $(FORMAL_BUILDDIR)/ecc.check
 
 # The full parametrization sweep is deliberately not part of `all`; run it with
@@ -93,8 +114,8 @@ $(FORMAL_BUILDDIR)/ecc.check: ecc.sby ../src/cc_pkg.sv ../src/cc_ecc_encode.sv \
 	$(SBY) -f -d $(FORMAL_BUILDDIR)/ecc_cover $< cover
 	touch $@
 
-.PHONY: all clean fifo.check counter.check fall_through_register.check lzc.check cdc_reset_ctrlr_half.check \
-	cdc_reset_ctrlr_composed.check heaviside.check ecc.check
+.PHONY: all clean pulp_formal_test spec_checks fifo.check counter.check fall_through_register.check \
+	cdc_reset_ctrlr_half.check cdc_reset_ctrlr_composed.check ecc.check $(SPEC_CHECKS)
 clean:
 	$(RM) $(FORMAL_BUILDDIR)
 	$(RM) fifo.check fifo/

@@ -122,6 +122,13 @@ sources:
     files:
       - formal/cc_cdc_reset_ctrlr_half_properties.sv
       - formal/cc_cdc_reset_ctrlr_properties.sv
+      - formal/cc_binary_to_gray/cc_binary_to_gray_spec.sv
+      - formal/cc_boxcar/cc_boxcar_spec.sv
+      - formal/cc_gray_to_binary/cc_gray_to_binary_spec.sv
+      - formal/cc_heaviside/cc_heaviside_spec.sv
+      - formal/cc_lzc/cc_lzc_spec.sv
+      - formal/cc_onehot/cc_onehot_spec.sv
+      - formal/cc_popcount/cc_popcount_spec.sv
 
   - target: test
     files:

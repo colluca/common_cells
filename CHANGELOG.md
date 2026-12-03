@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 ## [Unreleased]
 ### Added
 - `cc_stream_downsizer`, `cc_stream_upsizer`: Add ready/valid stream width converters
+- `formal`: Add pulp-formal (`formal/pulp-formal`), a Python package with a fail-closed runner that checks an IP against a canonical spec and reports exactly what was proven, with adversarial pytest tests
+- `cc_boxcar`, `cc_onehot`, `cc_popcount`, `cc_binary_to_gray`, `cc_gray_to_binary`: Add canonical executable specs (`formal/cc_<ip>/`), checked by pulp-formal
+
+### Changed
+- `cc_lzc`: Replace the formal properties with a canonical executable spec (`formal/cc_lzc/`), checked by pulp-formal
+- `cc_heaviside`: Replace the formal properties with a canonical executable spec (`formal/cc_heaviside/`), checked by pulp-formal
 
 ### Fixed
 - `cc_lzc`: Document the `cnt_o` value for an all-zero input when `Width == 1`

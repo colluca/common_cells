@@ -1,0 +1,38 @@
+[build-system]
+requires = ["setuptools>=64", "setuptools-scm>=8.1"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "pulp-formal"
+dynamic = ["version"]
+description = "Fail-closed formal verification runner and acceptance gate for PULP IPs"
+readme = "README.md"
+requires-python = ">=3.8"
+license = {text = "SHL-0.51"}
+authors = [{name = "ETH Zurich and University of Bologna"}]
+dependencies = [
+    "PyYAML>=5.4",
+    "fastjsonschema>=2.15"
+]
+
+[project.optional-dependencies]
+test = ["pytest>=7"]
+
+[project.scripts]
+pulp-formal = "pulp_formal.cli:main"
+
+# The version comes from git tags `vX.Y.Z` in pulp-formal's own repository. Outside such a
+# repository (e.g. while it lives inside common_cells) the fallback version is used.
+[tool.setuptools_scm]
+fallback_version = "0.0.0"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+pulp_formal = ["scope.schema.json"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+addopts = "-p no:cacheprovider"

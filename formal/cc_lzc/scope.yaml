@@ -1,0 +1,8 @@
+# yaml-language-server: $schema=../pulp-formal/src/pulp_formal/scope.schema.json
+# Copyright 2026 ETH Zurich and University of Bologna.
+# Solderpad Hardware License, Version 0.51, see LICENSE for details.
+# SPDX-License-Identifier: SHL-0.51
+
+parameters:
+  Width: {range: [1, 64]}
+  Mode: [LZC_TRAILING_ZERO_CNT, LZC_LEADING_ZERO_CNT]

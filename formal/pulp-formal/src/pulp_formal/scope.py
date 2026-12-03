@@ -1,0 +1,68 @@
+# Copyright 2026 ETH Zurich and University of Bologna.
+# Solderpad Hardware License, Version 0.51, see LICENSE for details.
+# SPDX-License-Identifier: SHL-0.51
+"""Loading and validation of the scope of an IP: its `scope.yaml`, its sources, and the
+configurations it declares."""
+
+import itertools
+import json
+from pathlib import Path
+
+import fastjsonschema
+import yaml
+
+# The structure of a scope file.
+SCHEMA = json.loads(Path(__file__).with_name('scope.schema.json').read_text())
+
+
+class ScopeError(Exception):
+    """The scope is invalid."""
+
+
+def load_scope(path, flist, dut, spec=None):
+    """Read and validate the scope file `path` of the DUT module `dut`. The sources of the
+    DUT and of its spec module `spec` (default: `<dut>_spec`) are read from `flist`, a
+    slang command file."""
+    try:
+        # Also fills in the defaults of omitted fields.
+        scope = fastjsonschema.validate(SCHEMA, yaml.safe_load(Path(path).read_text()))
+    except fastjsonschema.JsonSchemaValueException as e:
+        raise ScopeError(e.message)
+    _check_parameters(scope)
+    flist = Path(flist).resolve()
+    if not flist.is_file():
+        raise ScopeError('{}: file list does not exist'.format(flist))
+    scope.update(dut=dut, spec=spec or dut + '_spec', flist=flist)
+    return scope
+
+
+def _check_parameters(scope):
+    """Every range has at least one value."""
+    for name, param in scope['parameters'].items():
+        if isinstance(param, dict):
+            lo, hi = param['range']
+            if lo > hi:
+                raise ScopeError('scope.parameters.{}: empty range [{}, {}]'.format(name, lo, hi))
+
+
+def values(param):
+    """The values of a parameter: its list, or its inclusive range expanded."""
+    if isinstance(param, list):
+        return param
+    lo, hi = param['range']
+    return list(range(lo, hi + 1))
+
+
+def configurations(scope):
+    # Sorted so that configuration IDs do not depend on the key order in scope.yaml.
+    names = sorted(scope['parameters'])
+    for combo in itertools.product(*(values(scope['parameters'][n]) for n in names)):
+        yield dict(zip(names, combo))
+
+
+def config_id(cfg):
+    return ','.join('{}={}'.format(k, v) for k, v in cfg.items())
+
+
+def config_dirname(cfg):
+    return '_'.join('{}-{}'.format(k, v) for k, v in cfg.items())

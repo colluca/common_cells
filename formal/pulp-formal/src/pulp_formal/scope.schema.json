@@ -1,0 +1,57 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "pulp-formal scope",
+  "description": "What pulp-formal proves for one IP: the parameter values, and the settings of the proof method. The DUT, the spec and their sources are given on the command line. Omitted fields take their default, which is always the strictest setting. Checks that a schema cannot express (ranges are not empty, ...) are done by pulp-formal when it loads the scope.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["parameters"],
+  "properties": {
+    "fragment": {
+      "const": "combinational",
+      "default": "combinational",
+      "description": "Class of designs the proof method applies to. Only combinational is supported."
+    },
+    "parameters": {
+      "description": "Parameters of the DUT and spec, by name, with the values to prove. Every combination of values is one configuration.",
+      "type": "object",
+      "minProperties": 1,
+      "propertyNames": {"$ref": "#/definitions/identifier"},
+      "additionalProperties": {"$ref": "#/definitions/parameter"}
+    }
+  },
+  "definitions": {
+    "identifier": {
+      "type": "string",
+      "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+    },
+    "value": {
+      "description": "A parameter value: an integer, or an identifier such as an enum constant.",
+      "type": ["integer", "string"],
+      "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+    },
+    "values": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {"$ref": "#/definitions/value"}
+    },
+    "parameter": {
+      "description": "The values to prove: a list, or an inclusive integer range [lo, hi].",
+      "if": {"type": "array"},
+      "then": {"$ref": "#/definitions/values"},
+      "else": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["range"],
+        "properties": {
+          "range": {
+            "type": "array",
+            "minItems": 2,
+            "maxItems": 2,
+            "items": {"type": "integer"}
+          }
+        }
+      }
+    }
+  }
+}
