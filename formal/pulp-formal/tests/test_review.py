@@ -254,7 +254,7 @@ def test_cli_warns_without_failing(repo, monkeypatch):
     argv = ['ip_rtl', '--scope', '../formal/ip_rtl/scope.yaml', '--base', 'base']
     rc, out = run_cli(*argv + ['--format', 'github'])
     assert rc == 0
-    assert out == ('::warning file=src/ip_rtl.sv,title=RTL-as-spec changed%2C needs '
+    assert out == ('::warning file=src/ip_rtl.sv,line=1,title=RTL-as-spec changed%2C needs '
                    'functional review::declares ip_rtl, whose RTL is its own canonical spec\n')
     rc, out = run_cli(*argv)
     assert rc == 0
@@ -274,3 +274,23 @@ def test_github_annotations_are_escaped():
                            [review.Finding('a,b:c.sv', 'T', '100%\nnext')])
     assert review.format_github(result) == (
         '::warning file=a%2Cb%3Ac.sv,title=T%2C needs functional review::100%25%0Anext\n')
+
+
+@pytest.mark.parametrize('head', ['HEAD', None])
+def test_findings_are_on_the_first_changed_line(repo, head):
+    # So that GitHub shows their annotations in the diff of a pull request.
+    repo.commit({'formal/ip_exe/scope.yaml': 'parameters:\n  Width: [1]\n',
+                 'src/ip_rtl.sv': '// A composition.\n// Of nothing.\nmodule ip_rtl; endmodule\n',
+                 'formal/ip_exe/ip_exe_spec.sv': None})
+    lines = {f.path: f.line for dut in IPS for f in repo.review(dut, head=head).findings}
+    assert lines == {'formal/ip_exe/scope.yaml': 2, 'src/ip_rtl.sv': 2,
+                     # A deleted file has no line to annotate.
+                     'formal/ip_exe/ip_exe_spec.sv': None}
+    out = review.format_github(repo.review('ip_rtl', head=head))
+    assert out.startswith('::warning file=src/ip_rtl.sv,line=2,title=')
+
+
+def test_only_deleted_lines(repo):
+    # The first line of the new version that the diff shows.
+    repo.commit({'formal/ip_exe/scope.yaml': 'parameters:\n'})
+    assert [f.line for f in repo.review('ip_exe').findings] == [1]

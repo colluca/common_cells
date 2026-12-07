@@ -44,6 +44,7 @@ class Finding:
     path: str     # relative to the root of the repository
     title: str
     message: str
+    line: int = None  # the first changed line of its new version; None if it has none
 
 
 @dataclasses.dataclass
@@ -107,9 +108,10 @@ class _Changes:
         self._old = repo[merge_base].tree
         self._new = None if head is None else head_commit.tree
 
-    def paths(self):
-        """The changed files, sorted. Without rename detection, a renamed file is listed under
-        both of its paths."""
+    def changed(self):
+        """The changed files, sorted, each with the first changed line of its new version
+        (see `_first_line`). Without rename detection, a renamed file is listed under both of
+        its paths."""
         try:
             if self._new is None:
                 diff = self._old.diff_to_workdir(_WORKDIR_DIFF)
@@ -118,7 +120,11 @@ class _Changes:
         except pygit2.GitError as e:
             raise ReviewError('cannot compare {} with {}: {}'.format(
                 self._merge_base, self._head or 'the working tree', e))
-        return sorted({f.path for d in diff.deltas for f in (d.old_file, d.new_file)})
+        lines = {}
+        for patch in diff:
+            for f in (patch.delta.old_file, patch.delta.new_file):
+                lines[f.path] = lines.get(f.path) or _first_line(patch)
+        return sorted(lines.items())
 
     def old(self, path):
         """The text of `path` at the merge base, or None if it is not a file there."""
@@ -130,6 +136,20 @@ class _Changes:
             return _read_tree(self._new, path)
         path = self._top / path
         return path.read_text(encoding='utf-8', errors='replace') if path.is_file() else None
+
+
+def _first_line(patch):
+    """The first line of the new version of a file that `patch` adds or changes, or, if it
+    only deletes lines, the first line of the new version that it shows. None if it shows no
+    line of the new version, e.g. for a deleted file."""
+    for hunk in patch.hunks:
+        for line in hunk.lines:
+            if line.origin == '+':
+                return line.new_lineno
+    for hunk in patch.hunks:
+        if hunk.new_lines:
+            return hunk.new_start
+    return None
 
 
 def _kind(text):
@@ -179,25 +199,26 @@ def review(dut, scope, base, head=None, spec=None, cwd='.'):
     kinds = (old_kind, _kind(changes.new(scope_path)))
     watched = _watched(dut, spec or dut + '_spec', kinds)
     findings = []
-    for path in changes.paths():
+    for path, line in changes.changed():
         if path == scope_path:
-            findings.append(_scope_finding(dut, path, kinds))
+            findings.append(_scope_finding(dut, path, line, kinds))
         for module in sorted(_declared(changes, path) & set(watched)):
-            findings.append(Finding(path, *watched[module]))
+            findings.append(Finding(path, *watched[module], line=line))
     return Review(dut, base, head, False, findings)
 
 
-def _scope_finding(dut, path, kinds):
+def _scope_finding(dut, path, line, kinds):
     old, new = kinds
     if new == ABSENT:
         return Finding(path, 'Spec removed', '{} loses its canonical spec of kind {}'.format(
-            dut, old))
+            dut, old), line)
     if old != new:
         return Finding(path, 'Spec kind changed',
                        'the canonical spec of {} changes from kind {} to {}'.format(
-                           dut, old, new))
+                           dut, old, new), line)
     return Finding(path, 'Scope changed',
-                   'what is checked for {} changes, e.g. its parameter values'.format(dut))
+                   'what is checked for {} changes, e.g. its parameter values'.format(dut),
+                   line)
 
 
 def format_text(result):
@@ -222,11 +243,15 @@ def _escape(text, prop=False):
 
 
 def format_github(result):
-    """GitHub Actions workflow commands: one warning annotation on the file of each
-    finding."""
-    return ''.join('::warning file={},title={}::{}\n'.format(
-        _escape(f.path, True), _escape(f.title + ', needs functional review', True),
-        _escape(f.message)) for f in result.findings)
+    """GitHub Actions workflow commands: one warning annotation per finding, on the first
+    changed line of its file, so that a pull request shows it in its diff. A finding without
+    such a line, e.g. on a deleted file, is annotated on the whole file."""
+    out = []
+    for f in result.findings:
+        where = _escape(f.path, True) + (',line={}'.format(f.line) if f.line else '')
+        out.append('::warning file={},title={}::{}\n'.format(
+            where, _escape(f.title + ', needs functional review', True), _escape(f.message)))
+    return ''.join(out)
 
 
 FORMATS = {'text': format_text, 'github': format_github}
