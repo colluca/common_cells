@@ -11,8 +11,8 @@ results cannot come from a gate that rejects everything.
 import json
 from unittest import mock
 
-from conftest import all_equal, statuses
-from pulp_formal import checks, conformance
+from conftest import all_equal, statuses, tampered
+from pulp_formal import checks
 from pulp_formal.report import BOUNDED, ERROR, FAILED, MISSING, PARTIAL, PROVEN, VERIFIED
 
 ALL_WIDTHS = range(1, 9)
@@ -94,8 +94,8 @@ def test_miter_rejects_port_mismatch_without_interface_check(fx):
     # compare designs with different ports.
     real = checks.run_checks
 
-    def lenient(job):
-        res = real(job)
+    def lenient(job, obligations):
+        res = real(job, obligations)
         res['interface'] = {'status': PROVEN, 'detail': 'forced', 'evidence': None}
         return res
 
@@ -149,17 +149,12 @@ def test_stateful_design_is_unsupported(fx):
 
 # Tampered proof setups ------------------------------------------------------------------
 
-def tampered(edit):
-    real = conformance.render_sby
-    return mock.patch.object(conformance, 'render_sby', lambda job: edit(real(job)))
-
-
 def test_dropped_assertion_is_rejected(fx):
     def edit(text):
         text = text.replace('-make_assert', '-make_outputs')
         return text.replace('select -assert-count 1 t:$assert\n', '')
 
-    with tampered(edit):
+    with tampered('conformance', edit):
         rc, report = fx.prove(widths='2')
     assert all_equal(report, 'conformance', (2,), ERROR)
     errors = [o['detail'] for o in report['obligations'] if o['status'] == ERROR]
@@ -173,14 +168,14 @@ def test_added_assumption_is_rejected(fx):
         return text.replace('hierarchy -top pf_miter',
                             'hierarchy -top pf_miter\nchformal -assert -assert2assume')
 
-    with tampered(edit):
+    with tampered('conformance', edit):
         rc, report = fx.prove(widths='2')
     assert all_equal(report, 'conformance', (2,), ERROR)
     assert_not_accepted(rc, report)
 
 
 def test_bounded_run_is_not_a_proof(fx):
-    with tampered(lambda text: text.replace('mode prove', 'mode bmc')):
+    with tampered('conformance', lambda text: text.replace('mode prove', 'mode bmc')):
         rc, report = fx.prove(widths='2')
     assert all_equal(report, 'conformance', (2,), BOUNDED)
     assert_not_accepted(rc, report)

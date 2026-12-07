@@ -12,7 +12,8 @@ license = {text = "SHL-0.51"}
 authors = [{name = "ETH Zurich and University of Bologna"}]
 dependencies = [
     "PyYAML>=5.4",
-    "fastjsonschema>=2.15"
+    "fastjsonschema>=2.15",
+    "pygit2>=1.13"
 ]
 
 [project.optional-dependencies]

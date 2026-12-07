@@ -5,12 +5,14 @@
 
 import pytest
 
-from pulp_formal.report import (ERROR, FAILED, MISSING, PARTIAL, PROVEN, UNVERIFIED, VERIFIED,
-                                Report)
+from pulp_formal.report import (ERROR, FAILED, MISSING, PARTIAL, PROVEN, RTL_AS_SPEC,
+                                UNVERIFIED, VERIFIED, Report)
 
 
-def report(scope_status, obligations, filters=None):
+def report(scope_status, obligations, filters=None, kind=None):
     r = Report(filters or {}, {})
+    if kind:
+        r.scope = {'spec_kind': kind}
     r.add([{'id': 'scope', 'status': scope_status}])
     r.add([{'id': c + ':conformance', 'config': c, 'status': s} for c, s in obligations])
     return r
@@ -27,6 +29,19 @@ def test_claim(scope_status, obligations, filters, claim):
     r = report(scope_status, obligations, filters)
     assert r.claim == claim
     assert bool(r.blockers) == (claim != VERIFIED)
+
+
+@pytest.mark.parametrize('scope_status, obligations, filters, claim', [
+    (PROVEN, [('a', PROVEN), ('b', PROVEN)], None, RTL_AS_SPEC),
+    # Never PARTIALLY_VERIFIED: nothing was verified.
+    (PROVEN, [('a', PROVEN), ('b', MISSING)], {'W': {'1'}}, UNVERIFIED),
+    (PROVEN, [('a', PROVEN), ('b', FAILED)], None, UNVERIFIED),
+    (ERROR, [('a', MISSING)], None, UNVERIFIED),
+])
+def test_rtl_as_spec_is_never_verified(scope_status, obligations, filters, claim):
+    r = report(scope_status, obligations, filters, kind='rtl')
+    assert r.claim == claim
+    assert bool(r.blockers) == (claim != RTL_AS_SPEC)
 
 
 def test_proven_configurations():

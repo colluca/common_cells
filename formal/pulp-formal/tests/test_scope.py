@@ -25,6 +25,10 @@ def test_omitted_fields_take_the_strictest_default(fx):
     assert load(fx)['fragment'] == 'combinational'
 
 
+def test_spec_kind_defaults_to_executable(fx):
+    assert load(fx)['spec_kind'] == 'executable'
+
+
 @pytest.mark.parametrize('edit, message', [
     # Structure, checked by scope.schema.json.
     (lambda s: s.update(extra=1), r"^data must not contain {'extra'}"),
@@ -39,6 +43,7 @@ def test_omitted_fields_take_the_strictest_default(fx):
      r'^data\.parameters\.Leading\[0\] must be integer or string'),
     # Features this runner does not support yet.
     (lambda s: s.update(fragment='sequential'), r'^data\.fragment '),
+    (lambda s: s.update(spec_kind='model'), r'^data\.spec_kind '),
     # Checked by load_scope.
     (lambda s: s['parameters'].update(Width={'range': [4, 2]}), 'empty range'),
 ])
@@ -50,6 +55,20 @@ def test_invalid_scopes_are_rejected(fx, edit, message):
 
 def test_spec_module_can_be_named(fx):
     assert load(fx, spec='golden_lzc')['spec'] == 'golden_lzc'
+
+
+def test_rtl_as_spec_is_its_own_spec(fx):
+    fx.edit_scope(lambda s: s.update(spec_kind='rtl'))
+    for spec in (None, 'fixture_lzc'):
+        s = load(fx, spec=spec)
+        assert (s['spec_kind'], s['spec']) == ('rtl', 'fixture_lzc')
+    with pytest.raises(sc.ScopeError, match='its own spec'):
+        load(fx, spec='fixture_lzc_spec')
+
+
+def test_invalid_yaml_is_rejected():
+    with pytest.raises(sc.ScopeError, match='invalid YAML'):
+        sc.parse_scope('parameters: {Width: [1')
 
 
 def test_missing_file_list_is_rejected(fx):

@@ -19,16 +19,29 @@ class ScopeError(Exception):
     """The scope is invalid."""
 
 
-def load_scope(path, flist, dut, spec=None):
-    """Read and validate the scope file `path` of the DUT module `dut`. The sources of the
-    DUT and of its spec module `spec` (default: `<dut>_spec`) are read from `flist`, a
-    slang command file."""
+def parse_scope(text):
+    """Validate the text of a scope file; returns the scope, with the defaults of omitted
+    fields filled in."""
     try:
-        # Also fills in the defaults of omitted fields.
-        scope = fastjsonschema.validate(SCHEMA, yaml.safe_load(Path(path).read_text()))
+        scope = fastjsonschema.validate(SCHEMA, yaml.safe_load(text))
+    except yaml.YAMLError as e:
+        raise ScopeError('invalid YAML: {}'.format(e))
     except fastjsonschema.JsonSchemaValueException as e:
         raise ScopeError(e.message)
     _check_parameters(scope)
+    return scope
+
+
+def load_scope(path, flist, dut, spec=None):
+    """Read and validate the scope file `path` of the DUT module `dut`. The sources of the
+    DUT and of its spec module `spec` (default: `<dut>_spec`) are read from `flist`, a
+    slang command file. An RTL-as-spec DUT is its own spec module."""
+    scope = parse_scope(Path(path).read_text())
+    if scope['spec_kind'] == 'rtl':
+        if spec not in (None, dut):
+            raise ScopeError('spec_kind rtl: the DUT is its own spec, so no other spec '
+                             'module ({}) can be given'.format(spec))
+        spec = dut
     flist = Path(flist).resolve()
     if not flist.is_file():
         raise ScopeError('{}: file list does not exist'.format(flist))

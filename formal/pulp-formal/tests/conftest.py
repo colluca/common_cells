@@ -12,11 +12,12 @@ import io
 import json
 import shutil
 from pathlib import Path
+from unittest import mock
 
 import pytest
 import yaml
 
-from pulp_formal import cli
+from pulp_formal import cli, proofs
 
 FIXTURE = Path(__file__).resolve().parent / 'fixtures' / 'lzc'
 
@@ -37,11 +38,13 @@ class FixtureRun:
             rc = cli.main([str(a) for a in argv])
         return rc, out.getvalue()
 
-    def prove(self, widths=None):
+    def prove(self, widths=None, spec=None):
         argv = ['prove', 'fixture_lzc', '--scope', self.scope, '--flist', self.flist,
                 '--builddir', self.builddir]
         if widths:
             argv += ['--only', 'Width=' + widths]
+        if spec:
+            argv += ['--spec', spec]
         rc, _ = self.run(*argv)
         return rc, self.report()
 
@@ -70,6 +73,18 @@ class FixtureRun:
 @pytest.fixture
 def fx(tmp_path):
     return FixtureRun(tmp_path)
+
+
+def tampered(name, edit):
+    """Apply `edit` to the SymbiYosys configuration of the proof `name` (the name of its
+    model, e.g. 'conformance'), as a faulty or malicious runner would."""
+    real = proofs.render
+
+    def render(model, files):
+        text = real(model, files)
+        return edit(text) if model.name == name else text
+
+    return mock.patch.object(proofs, 'render', render)
 
 
 def status(report, obligation, width, leading):

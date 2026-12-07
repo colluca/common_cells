@@ -32,9 +32,9 @@ unexport YOSYS
 FORMAL_BUILDDIR ?= build
 FORMAL_FLIST := $(FORMAL_BUILDDIR)/formal.flist
 
-# IPs checked against their canonical spec by pulp-formal, by module name.
+# IPs checked by pulp-formal.
 SPEC_IPS    := cc_lzc cc_heaviside cc_boxcar cc_onehot cc_popcount cc_binary_to_gray \
-	       cc_gray_to_binary
+	       cc_gray_to_binary cc_ecc_encode cc_stream_join cc_stream_join_dynamic
 SPEC_CHECKS := $(addsuffix .check,$(SPEC_IPS))
 
 all: fifo.check counter.check fall_through_register.check \
@@ -84,6 +84,20 @@ $(SPEC_CHECKS): %.check: $(FORMAL_FLIST) $(PULP_FORMAL_VENV)/installed | $(FORMA
 
 spec_checks: $(SPEC_CHECKS)
 
+# Changes since REVIEW_BASE that need manual review of the canonical spec of an IP.
+# REVIEW_HEAD is a revision, or empty for the working tree, with its staged, unstaged and
+# untracked changes.
+REVIEW_BASE   ?= origin/master
+REVIEW_HEAD   ?=
+REVIEW_FORMAT ?= text
+SPEC_REVIEWS  := $(addsuffix .review,$(SPEC_IPS))
+
+$(SPEC_REVIEWS): %.review: $(PULP_FORMAL_VENV)/installed
+	$(PULP_FORMAL) review $* --scope $*/scope.yaml --base $(REVIEW_BASE) \
+		$(if $(REVIEW_HEAD),--head $(REVIEW_HEAD)) --format $(REVIEW_FORMAT)
+
+spec_review: $(SPEC_REVIEWS)
+
 # Tests of pulp-formal itself, with the same tool commands as the proofs. YOSYS is passed
 # explicitly, as it is not exported to recipes (see above).
 pulp_formal_test: $(PULP_FORMAL_VENV)/installed
@@ -114,8 +128,9 @@ $(FORMAL_BUILDDIR)/ecc.check: ecc.sby ../src/cc_pkg.sv ../src/cc_ecc_encode.sv \
 	$(SBY) -f -d $(FORMAL_BUILDDIR)/ecc_cover $< cover
 	touch $@
 
-.PHONY: all clean pulp_formal_test spec_checks fifo.check counter.check fall_through_register.check \
-	cdc_reset_ctrlr_half.check cdc_reset_ctrlr_composed.check ecc.check $(SPEC_CHECKS)
+.PHONY: all clean pulp_formal_test spec_checks spec_review fifo.check counter.check fall_through_register.check \
+	cdc_reset_ctrlr_half.check cdc_reset_ctrlr_composed.check ecc.check $(SPEC_CHECKS) \
+	$(SPEC_REVIEWS)
 clean:
 	$(RM) $(FORMAL_BUILDDIR)
 	$(RM) fifo.check fifo/

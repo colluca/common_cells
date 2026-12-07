@@ -1,9 +1,10 @@
 # Copyright 2026 ETH Zurich and University of Bologna.
 # Solderpad Hardware License, Version 0.51, see LICENSE for details.
 # SPDX-License-Identifier: SHL-0.51
-"""The interface, fragment and spec.determinism obligations, checked in one Yosys run."""
+"""Whether the setup of a configuration is valid, before any proof: the interface, fragment
+and spec.determinism obligations, checked in one Yosys run."""
 
-from . import yosys
+from . import harness, yosys
 from .report import ERROR, FAILED, PROVEN, TIMEOUT, UNSUPPORTED
 from .util import run_cmd
 
@@ -36,8 +37,8 @@ def render_checks(job):
         ''])
 
 
-def run_checks(job):
-    """Returns {obligation: result} for the obligations in CHECK_OBLIGATIONS."""
+def run_checks(job, obligations):
+    """Returns {obligation: result} for `obligations`."""
     wd = job.workdir / 'checks'
     wd.mkdir(parents=True, exist_ok=True)
     (wd / 'checks.ys').write_text(render_checks(job))
@@ -50,23 +51,50 @@ def run_checks(job):
         detail = 'elaboration failed: {}'.format(e if rc == 0 else out.strip()[-2000:])
         status = TIMEOUT if rc is None else ERROR
         return {ob: {'status': status, 'detail': detail, 'evidence': ev}
-                for ob in CHECK_OBLIGATIONS}
-    return {
-        'interface': _interface(dut[0], spec[0], ev),
-        'fragment': _fragment(dut[1], spec[1], ev),
-        'spec.determinism': _determinism(rc, out, wd, ev),
+                for ob in obligations}
+    check = {
+        'interface': lambda: _interface(dut[0], spec[0], job.scope['spec_kind'], ev),
+        'fragment': lambda: _fragment(dut[1], spec[1], ev),
+        'spec.determinism': lambda: _determinism(rc, out, wd, ev),
     }
+    return {ob: check[ob]() for ob in obligations}
 
 
-def _interface(dut_ports, spec_ports, ev):
-    """DUT and spec have the same ports, with the same directions and widths."""
-    if dut_ports == spec_ports:
+def dut_ports(job):
+    """The elaborated ports of the DUT, {name: (direction, width)}, as the checks found
+    them."""
+    return yosys.read_netlist(job.workdir / 'checks' / 'dut.json', job.scope['dut'])[0]
+
+
+def expected_spec_ports(dut_ports, kind):
+    """The ports the spec must have: those of the DUT for an executable spec. For a property
+    spec, every port of the DUT as an input, plus the output `holds_o` (the harnesses
+    connect the outputs of the DUT as inputs to the spec)."""
+    if kind == 'executable':
+        return dict(dut_ports)
+    ports = {n: ('input', w) for n, (_, w) in dut_ports.items()}
+    ports[harness.HOLDS] = ('output', 1)
+    return ports
+
+
+def _interface(dut_ports, spec_ports, kind, ev):
+    """The ports of the spec, with their directions and widths, are exactly those that the
+    particular kind of spec requires for this DUT (see `expected_spec_ports`)."""
+    if kind == 'properties':
+        if harness.HOLDS in dut_ports:
+            return {'status': FAILED, 'evidence': ev,
+                    'detail': 'the DUT has a port {}, which a property spec needs for its '
+                              'result'.format(harness.HOLDS)}
+        if not any(d == 'output' for d, _ in dut_ports.values()):
+            return {'status': FAILED, 'evidence': ev, 'detail': 'the DUT has no outputs'}
+    expected = expected_spec_ports(dut_ports, kind)
+    if spec_ports == expected:
         ports = {n: '{} {}'.format(d, w) for n, (d, w) in sorted(dut_ports.items())}
         return {'status': PROVEN, 'detail': 'ports {}'.format(ports), 'evidence': ev}
-    diff = sorted(set(dut_ports.items()) ^ set(spec_ports.items()))
+    diff = sorted(set(expected.items()) ^ set(spec_ports.items()))
     return {'status': FAILED, 'evidence': ev,
-            'detail': 'DUT ports {} differ from spec ports {}; mismatching: {}'.format(
-                dut_ports, spec_ports, diff)}
+            'detail': 'spec ports {} differ from the {} ports {} required by DUT ports {}; '
+                      'mismatching: {}'.format(spec_ports, kind, expected, dut_ports, diff)}
 
 
 def _fragment(dut_cells, spec_cells, ev):

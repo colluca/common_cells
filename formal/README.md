@@ -31,22 +31,43 @@ part of `make all`:
     sby -f ecc.sby sweep
 
 ### Spec-based verification with pulp-formal
-Some combinational IPs are checked against a single canonical specification by
+Some combinational IPs have a single canonical specification, and are checked by
 [pulp-formal](pulp-formal/README.md). They are listed in `SPEC_IPS` in the `Makefile`: `cc_lzc`,
-`cc_heaviside`, `cc_boxcar`, `cc_onehot`, `cc_popcount`, `cc_binary_to_gray`
-and `cc_gray_to_binary`. Each `cc_<ip>` has a directory with two files:
+`cc_heaviside`, `cc_boxcar`, `cc_onehot`, `cc_popcount`, `cc_binary_to_gray`,
+`cc_gray_to_binary`, `cc_ecc_encode`, `cc_stream_join` and `cc_stream_join_dynamic`. Each
+`cc_<ip>` has a directory with these files:
 
 | File | Role |
 |---|---|
-| `cc_<ip>/cc_<ip>_spec.sv` | Canonical executable spec: a simple model with the same ports as `cc_<ip>` |
-| `cc_<ip>/scope.yaml` | What is checked: the parameter values to prove |
+| `cc_<ip>/cc_<ip>_spec.sv` | Canonical spec: a simple model with the same ports as `cc_<ip>`, or a predicate on its inputs and outputs (`cc_gray_to_binary`); see the [pulp-formal README](pulp-formal/README.md). Absent if the RTL is its own spec |
+| `cc_<ip>/scope.yaml` | What is checked: the kind of spec and the parameter values to prove |
+
+The RTL of `cc_stream_join` is its own spec (`spec_kind: rtl` in its scope): it is
+`cc_stream_join_dynamic`, which is verified against its spec, with every input selected,
+and a separate spec would only restate it. pulp-formal only checks that the RTL is a valid
+spec, and never reports it as verified.
 
 `make cc_<ip>.check` (e.g. `make cc_lzc.check`) runs pulp-formal on `cc_<ip>`
 and writes `build/cc_<ip>/report.json`, and `make spec_checks` runs them all. Each
-fails unless every obligation is proven. The spec and scope define what
-"correct" means, so changes to them need the same care in review as RTL
-changes, especially when both change together.
+fails unless every obligation is proven. The checks always run, as their
+dependencies are not tracked; CI reruns all of them on every change.
 
 To add an IP, write its spec and scope, list the spec in the `formal` target of
-`Bender.yml`, and add the IP to `SPEC_IPS` in the `Makefile`. The checks always
-run, as their dependencies are not tracked.
+`Bender.yml`, and add the IP to `SPEC_IPS` in the `Makefile`. Write a separate spec only
+where it is a useful abstraction of the RTL, or where the RTL should be free to change
+while its behaviour does not; otherwise make the RTL its own spec. A separate spec may
+instantiate other separate specs, never RTL. The [pulp-formal README](pulp-formal/README.md)
+gives these rules in full; reviewers enforce them.
+
+#### Reviewing changes to specs
+A proof shows that the RTL meets its spec, never that the spec is right. So the specs define what "correct" means, and a change to them
+needs a functional review. On every pull request, the `Spec Review` CI job warns about such
+changes, annotating changed spec files.
+
+To review the changes from `origin/master` to the working tree (including
+staged, unstaged and untracked changes) for all IPs in `SPEC_IPS`, or for a single one, run:
+
+    make spec_review [REVIEW_BASE=<revision>] [REVIEW_HEAD=<revision>]
+    make cc_<ip>.review [REVIEW_BASE=<revision>] [REVIEW_HEAD=<revision>]
+
+With `REVIEW_HEAD`, the changes up to that revision are reviewed instead, as in CI.

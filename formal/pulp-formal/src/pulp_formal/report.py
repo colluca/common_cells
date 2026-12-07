@@ -23,6 +23,12 @@ MISSING = 'MISSING'          # expected but not run
 VERIFIED = 'VERIFIED_FOR_DECLARED_CONFIGURATIONS'
 PARTIAL = 'PARTIALLY_VERIFIED'
 UNVERIFIED = 'UNVERIFIED'
+# The claim of an RTL-as-spec IP whose obligations are all proven: its RTL is a valid spec
+# for every declared configuration. Nothing was proven against it, so it is not "verified".
+RTL_AS_SPEC = 'RTL_AS_SPEC_FOR_DECLARED_CONFIGURATIONS'
+
+# The claims for which every declared obligation is proven, on a full run.
+ACCEPTED = (VERIFIED, RTL_AS_SPEC)
 
 
 class Report:
@@ -54,6 +60,10 @@ class Report:
         return self.scope['dut'] if self.scope else None
 
     @property
+    def rtl_as_spec(self):
+        return bool(self.scope) and self.scope['spec_kind'] == 'rtl'
+
+    @property
     def scope_ok(self):
         return any(o['id'] == 'scope' and o['status'] == PROVEN for o in self.obligations)
 
@@ -66,7 +76,8 @@ class Report:
 
     @property
     def blockers(self):
-        """Reasons why the claim is not VERIFIED; empty if it is."""
+        """Reasons why some declared obligation is not proven on a full run; empty if all
+        are, i.e. if the claim is one of ACCEPTED."""
         blockers = []
         if not self.scope_ok:
             blockers.append('scope is invalid')
@@ -82,9 +93,10 @@ class Report:
 
     @property
     def claim(self):
+        # An RTL-as-spec IP is never "verified", not even in part.
         if not self.blockers:
-            return VERIFIED
-        if self.scope_ok and self.proven_configurations:
+            return RTL_AS_SPEC if self.rtl_as_spec else VERIFIED
+        if self.scope_ok and self.proven_configurations and not self.rtl_as_spec:
             return PARTIAL
         return UNVERIFIED
 
@@ -102,6 +114,7 @@ class Report:
              'tools': self.tools, 'ip': self.ip, 'claim': self.claim,
              'blockers': self.blockers}
         if self.scope:
+            d['spec'] = {'module': self.scope['spec'], 'kind': self.scope['spec_kind']}
             d['domain'] = self.domain()
         d['obligations'] = self.obligations
         return d
@@ -120,6 +133,7 @@ class Report:
                                                      for k, v in sorted(counts.items()))))
         if self.scope:
             d = self.domain()
+            print('  spec: {} ({})'.format(self.scope['spec'], self.scope['spec_kind']))
             print('  configurations proven: {} of {} declared'.format(
                 len(d['proven_configurations']), d['declared_configurations']))
             print('  parameters: {}'.format('; '.join(

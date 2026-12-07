@@ -1,8 +1,8 @@
 # Copyright 2026 ETH Zurich and University of Bologna.
 # Solderpad Hardware License, Version 0.51, see LICENSE for details.
 # SPDX-License-Identifier: SHL-0.51
-"""The conformance obligation: a SymbiYosys proof that the DUT equals the spec, audited
-after the run."""
+"""How a proof is run and audited, the same for every proof: SymbiYosys proves the model
+built by `harness.py`, and the finished run is audited without trusting its script."""
 
 import os
 
@@ -10,36 +10,22 @@ from . import yosys
 from .report import BOUNDED, ERROR, FAILED, PROVEN, TIMEOUT, UNKNOWN
 from .util import run_cmd
 
+# Script lines that check the final model: it has exactly one assertion and nothing that
+# restricts the inputs.
+MODEL_CHECKS = [
+    'select -assert-none {}'.format(' '.join('t:\\' + c for c in sorted(yosys.CONSTRAINT_CELLS))),
+    'select -assert-count 1 t:$assert',
+]
 
-def render_sby(job):
-    """SymbiYosys configuration comparing every DUT output with the spec."""
-    return '\n'.join([
-        '[options]',
-        'mode prove',
-        'depth 1',
-        '',
-        '[engines]',
-        'smtbmc',
-        '',
-        '[script]',
-        'plugin -i slang.so',
-        yosys.read_slang(job.scope['flist'], job.cfg, job.scope['dut']),
-        'rename {} pf_dut'.format(job.scope['dut']),
-        'design -stash pf_dut_design',
-        yosys.read_slang(job.scope['flist'], job.cfg, job.scope['spec']),
-        'rename {} pf_spec'.format(job.scope['spec']),
-        'design -copy-from pf_dut_design -as pf_dut pf_dut',
-        # Undefined DUT bits may take any value; the spec was shown not to depend on its
-        # undefined bits by spec.determinism.
-        'setundef -undriven -anyseq pf_dut',
-        'setundef -undriven -zero pf_spec',
-        # Compares every output port; fails if the port lists differ.
-        'miter -equiv -flatten -make_assert pf_spec pf_dut pf_miter',
-        'hierarchy -top pf_miter',
-        'select -assert-none {}'.format(
-            ' '.join('t:\\' + c for c in sorted(yosys.CONSTRAINT_CELLS))),
-        'select -assert-count 1 t:$assert',
-        ''])
+
+def render(model, files):
+    """SymbiYosys configuration of an exhaustive one-step proof of `model`, whose files are
+    at the paths `files`. The model checks follow its script."""
+    lines = ['[options]', 'mode prove', 'depth 1', '', '[engines]', 'smtbmc', '']
+    if files:
+        lines += ['[files]'] + [str(f) for f in files] + ['']
+    return '\n'.join(lines + ['[script]', 'plugin -i slang.so'] + model.script +
+                     MODEL_CHECKS + [''])
 
 
 def sby_options(config_text):
@@ -77,10 +63,16 @@ def audit_run(wd):
     return mode, problems
 
 
-def run_conformance(job):
-    wd = job.workdir / 'conformance'
-    sby_path = job.workdir / 'conformance.sby'
-    sby_path.write_text(render_sby(job))
+def run(job, model):
+    """Prove `model` in <workdir>/<model name>, and audit the run."""
+    files = []
+    for name, text in model.files:
+        path = job.workdir / name
+        path.write_text(text)
+        files.append(path)
+    wd = job.workdir / model.name
+    sby_path = job.workdir / (model.name + '.sby')
+    sby_path.write_text(render(model, files))
     # SymbiYosys takes the Yosys command from $YOSYS, which may hold an outer wrapper
     # (e.g. `oseda yosys`); let it use the Yosys next to itself instead.
     env = {k: v for k, v in os.environ.items() if k != 'YOSYS'}
@@ -94,10 +86,10 @@ def run_conformance(job):
     status = status_file.read_text().split()[0] if status_file.exists() else ERROR
     mode, problems = audit_run(wd)
     if status == 'PASS':
-        return _passed(mode, problems, ev)
+        return _passed(mode, problems, ev, model.proven)
     if status == 'FAIL':
         traces = sorted(str(p) for p in wd.glob('engine_*/trace*.vcd'))
-        detail = 'counterexample found'
+        detail = model.failed
         if problems:
             detail += ' (audit problems: {})'.format('; '.join(problems))
         return {'status': FAILED, 'detail': detail, 'evidence': traces[0] if traces else ev}
@@ -107,11 +99,10 @@ def run_conformance(job):
             'evidence': ev}
 
 
-def _passed(mode, problems, ev):
+def _passed(mode, problems, ev, proven):
     if mode == 'bmc' and len(problems) == 1:
         return {'status': BOUNDED, 'detail': 'bounded check only', 'evidence': ev}
     if problems:
         return {'status': ERROR, 'detail': 'run rejected by audit: ' + '; '.join(problems),
                 'evidence': ev}
-    return {'status': PROVEN, 'detail': 'DUT equals spec on all outputs for all inputs',
-            'evidence': ev}
+    return {'status': PROVEN, 'detail': proven, 'evidence': ev}

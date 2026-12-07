@@ -12,7 +12,9 @@ from pathlib import Path
 import yaml
 
 from .gate import run_obligations
-from .report import VERIFIED, Report
+from .report import ACCEPTED, Report
+from .review import FORMATS, ReviewError
+from .review import review as run_review
 from .scope import ScopeError, load_scope
 from .util import tool_version
 
@@ -55,7 +57,17 @@ def finish(report, path):
     report.write(path)
     report.print_summary(path)
     # Success only for a full run with every obligation proven.
-    return 0 if report.claim == VERIFIED else 1
+    return 0 if report.claim in ACCEPTED else 1
+
+
+def review(args):
+    try:
+        result = run_review(args.dut, args.scope, args.base, args.head, args.spec)
+    except ReviewError as e:
+        raise SystemExit('pulp-formal review: {}'.format(e))
+    sys.stdout.write(FORMATS[args.format](result))
+    # Findings are warnings: the changes are reviewed in their pull request.
+    return 0
 
 
 def build_parser():
@@ -79,6 +91,22 @@ def build_parser():
     p.add_argument('--only', action='append', default=[], metavar='PARAM=V1,V2',
                    help='run only these values; the rest is reported MISSING')
     p.set_defaults(func=prove)
+
+    r = sub.add_parser('review', help='flag the changes since a base revision that need '
+                                      'manual functional review of the canonical spec of a DUT')
+    r.add_argument('dut', help='DUT module')
+    r.add_argument('--spec', help='spec module (default: <dut>_spec, or the DUT for an IP '
+                                  'that is its own spec)')
+    r.add_argument('--scope', required=True,
+                   help='scope.yaml of the DUT; every file in its directory is part of the spec')
+    r.add_argument('--base', required=True,
+                   help='base revision, e.g. the target branch of a pull request; changes are '
+                        'taken from its merge base with the head')
+    r.add_argument('--head', help='head revision (default: the working tree, with its staged, '
+                                  'unstaged and untracked changes)')
+    r.add_argument('--format', choices=sorted(FORMATS), default='text',
+                   help='text (also Markdown), or github: warning annotations')
+    r.set_defaults(func=review)
 
     return ap
 

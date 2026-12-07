@@ -1,7 +1,7 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "title": "pulp-formal scope",
-  "description": "What pulp-formal proves for one IP: the parameter values, and the settings of the proof method. The DUT, the spec and their sources are given on the command line. Omitted fields take their default, which is always the strictest setting. Checks that a schema cannot express (ranges are not empty, ...) are done by pulp-formal when it loads the scope.",
+  "description": "What pulp-formal proves for one IP: the parameter values, and the settings of the proof method. The DUT, the spec and their sources are given on the command line. Omitted fields take their default, which is the strictest setting wherever settings differ in strictness. Checks that a schema cannot express (ranges are not empty, ...) are done by pulp-formal when it loads the scope.",
   "type": "object",
   "additionalProperties": false,
   "required": ["parameters"],
@@ -10,6 +10,11 @@
       "const": "combinational",
       "default": "combinational",
       "description": "Class of designs the proof method applies to. Only combinational is supported."
+    },
+    "spec_kind": {
+      "enum": ["executable", "properties", "rtl"],
+      "default": "executable",
+      "description": "Form of the canonical spec. executable: a model with the ports of the DUT, whose outputs must equal those of the DUT. properties: a predicate whose inputs are all ports of the DUT, inputs and outputs alike, and whose single output holds_o is set when the values on the output ports of the DUT are correct for the values on its input ports. rtl: the RTL of the DUT is its own spec, so there is nothing to prove; the DUT is only checked to be a valid spec."
     },
     "parameters": {
       "description": "Parameters of the DUT and spec, by name, with the values to prove. Every combination of values is one configuration.",
