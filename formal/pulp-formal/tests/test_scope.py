@@ -29,11 +29,29 @@ def test_spec_kind_defaults_to_executable(fx):
     assert load(fx)['spec_kind'] == 'executable'
 
 
+@pytest.mark.parametrize('text', [
+    'spec_kind: rtl\n',                  # parameters omitted
+    'spec_kind: rtl\nparameters: {}\n',  # no parameters listed
+])
+def test_scope_without_parameters_has_one_default_configuration(text):
+    s = sc.parse_scope(text)
+    assert s['parameters'] == {}
+    configs = list(sc.configurations(s))
+    assert configs == [{}]
+    assert (sc.config_id(configs[0]), sc.config_dirname(configs[0])) == ('default', 'default')
+
+
+def test_empty_scope_takes_every_default():
+    for text in ('', '# Only a comment.\n'):
+        s = sc.parse_scope(text)
+        assert (s['spec_kind'], s['fragment'], s['parameters']) == (
+            'executable', 'combinational', {})
+
+
 @pytest.mark.parametrize('edit, message', [
     # Structure, checked by scope.schema.json.
     (lambda s: s.update(extra=1), r"^data must not contain {'extra'}"),
-    (lambda s: s.pop('parameters'), r"^data must contain \['parameters'\]"),
-    (lambda s: s['parameters'].clear(), r'^data\.parameters '),
+    (lambda s: s.update(parameters=None), r'^data\.parameters must be object'),
     (lambda s: s['parameters']['Width'].update(rnge=[1, 2]),
      r"^data\.parameters\.Width must not contain {'rnge'}"),
     (lambda s: s['parameters'].update(Width=[1, 1]), r'^data\.parameters\.Width .* unique'),

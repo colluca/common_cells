@@ -6,7 +6,8 @@ IP means.
 
 A proof shows that the RTL meets its spec, never that the spec is right. So a change to an
 existing spec is flagged for manual functional review: to the spec module or to the scope, in
-particular to its kind, and, for an IP that is its own spec, to its RTL. The review only
+particular to its kind, and, for an IP that is its own spec, to its RTL. A module is in the
+file named after it, `<module>.sv`, as for the specs that pulp-formal binds. The review only
 warns: the change is reviewed in its pull request, like any other.
 
 The spec of a new IP is not flagged, as all of it is new and reviewed as such. The RTL of an
@@ -16,19 +17,11 @@ instantiates or a package its spec uses.
 """
 
 import dataclasses
-import re
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 import pygit2
 
 from .scope import ScopeError, parse_scope
-
-# Files that may declare modules.
-HDL_SUFFIXES = ('.sv', '.svh', '.v', '.vh')
-
-# Matched in the whole text, comments included, so a match may be spurious, never missed.
-_MODULE = re.compile(r'^\s*(?:module|macromodule)\s+(?:(?:static|automatic)\s+)?'
-                     r'([A-Za-z_][A-Za-z0-9_$]*)', re.M)
 
 # The kind of spec of an IP whose scope file is missing at a revision, or cannot be read.
 ABSENT = 'none'
@@ -162,25 +155,17 @@ def _kind(text):
 
 
 def _watched(dut, spec, kinds):
-    """The modules whose changes are flagged, with the title and message of their findings,
-    by the kinds of spec of the IP at the merge base and at the head. A scope that cannot be
-    read may be of any kind."""
+    """The names of the files whose changes are flagged, with the title and message of their
+    findings, by the kinds of spec of the IP at the merge base and at the head. A scope that
+    cannot be read may be of any kind."""
     watched = {}
     if {'rtl', INVALID} & set(kinds):
-        watched[dut] = ('RTL-as-spec changed',
-                        'declares {}, whose RTL is its own canonical spec'.format(dut))
+        watched[dut + '.sv'] = ('RTL-as-spec changed',
+                                'declares {}, whose RTL is its own canonical spec'.format(dut))
     if {'executable', 'properties', INVALID} & set(kinds):
-        watched[spec] = ('Canonical spec changed',
-                         'declares {}, the canonical spec of {}'.format(spec, dut))
+        watched[spec + '.sv'] = ('Canonical spec changed',
+                                 'declares {}, the canonical spec of {}'.format(spec, dut))
     return watched
-
-
-def _declared(changes, path):
-    """The modules that the old or the new version of the file `path` declares."""
-    if not path.endswith(HDL_SUFFIXES):
-        return set()
-    return set(_MODULE.findall('\n'.join(
-        t for t in (changes.old(path), changes.new(path)) if t is not None)))
 
 
 def review(dut, scope, base, head=None, spec=None, cwd='.'):
@@ -189,7 +174,7 @@ def review(dut, scope, base, head=None, spec=None, cwd='.'):
     tree, with its staged, unstaged and untracked (but not ignored) changes, and HEAD as its
     revision. `scope` is the path of the scope file of the IP, relative to `cwd`. The spec
     module is `spec`, by default `<dut>_spec`, or the DUT itself for an IP that is its own
-    spec. A module is found in the files that declare it, in their old or new version."""
+    spec. A module is in the file named after it, wherever that file is."""
     repo, top, scope_path = _locate(cwd, scope)
     changes = _Changes(repo, top, base, head)
     old_kind = _kind(changes.old(scope_path))
@@ -202,8 +187,9 @@ def review(dut, scope, base, head=None, spec=None, cwd='.'):
     for path, line in changes.changed():
         if path == scope_path:
             findings.append(_scope_finding(dut, path, line, kinds))
-        for module in sorted(_declared(changes, path) & set(watched)):
-            findings.append(Finding(path, *watched[module], line=line))
+        name = PurePosixPath(path).name
+        if name in watched:
+            findings.append(Finding(path, *watched[name], line=line))
     return Review(dut, base, head, False, findings)
 
 

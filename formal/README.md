@@ -34,23 +34,30 @@ part of `make all`:
 Some combinational IPs have a single canonical specification, and are checked by
 [pulp-formal](pulp-formal/README.md). They are listed in `SPEC_IPS` in the `Makefile`: `cc_lzc`,
 `cc_heaviside`, `cc_boxcar`, `cc_onehot`, `cc_popcount`, `cc_binary_to_gray`,
-`cc_gray_to_binary`, `cc_ecc_encode`, `cc_stream_join` and `cc_stream_join_dynamic`. Each
-`cc_<ip>` has a directory with these files:
+`cc_gray_to_binary`, `cc_ecc_encode`, `cc_stream_join`, `cc_stream_join_dynamic` and
+`cc_stream_filter`. Each `cc_<ip>` has a directory with these files:
 
 | File | Role |
 |---|---|
-| `cc_<ip>/cc_<ip>_spec.sv` | Canonical spec: a simple model with the same ports as `cc_<ip>`, or a predicate on its inputs and outputs (`cc_gray_to_binary`); see the [pulp-formal README](pulp-formal/README.md). Absent if the RTL is its own spec |
+| `cc_<ip>/cc_<ip>_spec.sv` | Canonical spec: a simple model with the same ports as `cc_<ip>`, or assertions on its inputs and outputs (`cc_gray_to_binary`). Its assumptions, if any, restrict the inputs it is specified for; see the [pulp-formal README](pulp-formal/README.md). Absent if the RTL is its own spec |
 | `cc_<ip>/scope.yaml` | What is checked: the kind of spec and the parameter values to prove |
 
-The RTL of `cc_stream_join` is its own spec (`spec_kind: rtl` in its scope): it is
-`cc_stream_join_dynamic`, which is verified against its spec, with every input selected,
-and a separate spec would only restate it. pulp-formal only checks that the RTL is a valid
-spec, and never reports it as verified.
+The RTL of `cc_stream_join` and of `cc_stream_filter` is its own spec (`spec_kind: rtl` in
+their scopes), as a separate spec would only restate it. pulp-formal only checks that the
+RTL is a valid spec, and never reports it as verified.
 
 `make cc_<ip>.check` (e.g. `make cc_lzc.check`) runs pulp-formal on `cc_<ip>`
 and writes `build/cc_<ip>/report.json`, and `make spec_checks` runs them all. Each
 fails unless every obligation is proven. The checks always run, as their
 dependencies are not tracked; CI reruns all of them on every change.
+
+`make spec_manifest` writes `build/spec_manifest.yaml`, which lists the DUT and the
+absolute path of the scope file of each IP in `SPEC_IPS`. Pass it to `pulp-formal prove` or
+`pulp-formal review` with `--manifest` to run on all of these IPs in one call.
+
+`make spec_status` shows the verification status of every IP of the package, from the
+reports of the last `make spec_checks`: which IPs have no spec yet and, for the others, the
+claim and the status of each obligation over their configurations. It proves nothing itself.
 
 To add an IP, write its spec and scope, list the spec in the `formal` target of
 `Bender.yml`, and add the IP to `SPEC_IPS` in the `Makefile`. Write a separate spec only

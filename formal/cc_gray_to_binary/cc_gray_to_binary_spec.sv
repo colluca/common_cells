@@ -8,18 +8,21 @@
 // CONDITIONS OF ANY KIND, either express or implied. See the License for the
 // specific language governing permissions and limitations under the License.
 
+/// Canonical property specification of `cc_gray_to_binary`: `z_o` is the binary number whose
+/// Gray code is `a_i`.
 module cc_gray_to_binary_spec #(
   parameter int unsigned Width = 1
 ) (
   input  logic [Width-1:0] a_i,
-  input  logic [Width-1:0] z_o,
-  output logic             holds_o
+  input  logic [Width-1:0] z_o
 );
 
   logic [Width-1:0] gray;
 
   cc_binary_to_gray_spec #(.Width(Width)) i_gray (.a_i(z_o), .z_o(gray));
 
-  assign holds_o = (gray == a_i);
+  always_comb begin
+    inverse: assert (gray == a_i);
+  end
 
 endmodule : cc_gray_to_binary_spec

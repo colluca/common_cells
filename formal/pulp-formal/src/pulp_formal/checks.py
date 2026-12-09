@@ -1,132 +1,200 @@
 # Copyright 2026 ETH Zurich and University of Bologna.
 # Solderpad Hardware License, Version 0.51, see LICENSE for details.
 # SPDX-License-Identifier: SHL-0.51
-"""Whether the setup of a configuration is valid, before any proof: the interface, fragment
-and spec.determinism obligations, checked in one Yosys run."""
+"""Whether the setup of a configuration is valid, before any proof: the interface, fragment,
+spec.determinism and spec.domain obligations, decided on the elaborated netlists of the DUT,
+with the specs of its submodules bound, and of the spec (`elaboration.py`).
 
-from . import harness, yosys
+The spec module's own assumptions are its environment: they define its input domain. Its
+other properties, and those of the instances inside it, define what the spec allows. The
+checks show that the spec is a well-defined function or predicate on its domain, and that
+its domain is a non-empty set of inputs of the DUT.
+"""
+
+import shutil
+
+from . import yosys
 from .report import ERROR, FAILED, PROVEN, TIMEOUT, UNSUPPORTED
 from .util import run_cmd
 
-CHECK_OBLIGATIONS = ('interface', 'fragment', 'spec.determinism')
+CHECK_OBLIGATIONS = ('interface', 'fragment', 'spec.determinism', 'spec.domain')
 
 
-def render_checks(job):
-    """Yosys script: dump DUT and spec netlists, then compare two copies of the spec whose
-    undefined and undriven bits are free values, chosen independently in each copy."""
-    spec_mod = job.scope['spec']
-    return '\n'.join([
-        'plugin -i slang.so',
-        yosys.read_slang(job.scope['flist'], job.cfg, job.scope['dut']),
-        'proc',
-        'write_json dut.json',
-        'design -reset',
-        yosys.read_slang(job.scope['flist'], job.cfg, spec_mod),
-        'proc',
-        'write_json spec.json',
-        'rename {} pf_spec_a'.format(spec_mod),
-        'copy pf_spec_a pf_spec_b',
-        # Resolving all undefined bits uniformly (all 0 vs all 1) is not enough: an output
-        # such as u1 ^ u2 agrees on both and still depends on them.
-        'setundef -undriven -anyseq pf_spec_a',
-        'setundef -undriven -anyseq pf_spec_b',
-        'miter -equiv -flatten -make_outputs pf_spec_a pf_spec_b pf_det',
-        'hierarchy -top pf_det',
-        # $anyseq cells are free variables of a time step, hence -seq 1.
-        'tee -o determinism.log sat -seq 1 -prove trigger 0 pf_det',
-        ''])
+def _compare(a_to_b, sat):
+    """Commands comparing two copies of the flattened spec `pf_a`, whose undefined and
+    undriven bits are free values chosen independently in each copy. `a_to_b` are the
+    commands that make copy a assume what copy b asserts; `sat` proves the result."""
+    return (['copy pf_a pf_b'] + a_to_b +
+            ['setundef -undriven -anyseq pf_a',
+             'setundef -undriven -anyseq pf_b',
+             'miter -equiv -flatten -make_outputs pf_a pf_b pf_det',
+             'hierarchy -top pf_det',
+             'chformal -lower',
+             # $anyseq cells are free variables of a time step, hence -seq 1.
+             sat + ' pf_det'])
 
 
-def run_checks(job, obligations):
-    """Returns {obligation: result} for `obligations`."""
+def render_checks(job, spec_il, outputs):
+    """Yosys script checking the spec, loaded from its saved netlist `spec_il`. `outputs`
+    are the output ports of the DUT if the spec is a property spec, whose domain must not
+    depend on them; None otherwise.
+
+    Two copies of the spec, whose undefined bits are resolved independently, must agree:
+    first on the domain, then, within the domain, on every output and property. Resolving all
+    undefined bits uniformly (all 0 vs all 1) would not be enough: an output such as u1 ^ u2
+    agrees on both and still depends on them."""
+    lines = [
+        'read_rtlil {}'.format(spec_il),
+        'rename {} pf_a'.format(job.scope['spec']),
+        'design -save spec',
+        # The domain: the assumptions of the spec module itself.
+        'chformal -assert -remove',
+        'chformal -assume -remove * pf_a %d',
+        'hierarchy -top pf_a',
+        'flatten',
+        'design -save domain',
+    ] + _compare(['chformal -assume -assume2assert pf_b'],
+                 'tee -o determinism_domain.log sat -seq 1 -set-assumes -prove-asserts') + [
+        # Any input in the domain.
+        'design -load domain',
+        'setundef -undriven -anyseq',
+        'chformal -lower',
+        'tee -o domain.log sat -seq 1 -set-assumes pf_a',
+    ]
+    if outputs:
+        lines += ['design -load domain',
+                  'chformal -lower',
+                  # The union of the outputs, its forward cone, and the assumptions in it.
+                  'tee -o domain_cone.log select -count {} %co* t:$assume %i'.format(' '.join(
+                      ['w:' + outputs[0]] + ['w:{} %u'.format(o) for o in outputs[1:]]))]
+    lines += ['design -load spec', 'hierarchy -top pf_a', 'flatten'] + _compare(
+        ['chformal -assert -assert2assume pf_a', 'chformal -assume -assume2assert pf_b'],
+        'tee -o determinism.log sat -seq 1 -set-assumes -prove-asserts -prove trigger 0')
+    return '\n'.join(lines + [''])
+
+
+def run_checks(job, design, obligations):
+    """{obligation: result} for `obligations`, on the elaborated netlists `design`
+    (elaboration.Design)."""
     wd = job.workdir / 'checks'
-    wd.mkdir(parents=True, exist_ok=True)
-    (wd / 'checks.ys').write_text(render_checks(job))
-    rc, out = run_cmd(job.yosys + ['-q', '-l', 'checks.log', 'checks.ys'], wd, job.timeout)
+    # Results of an earlier run must not be read as those of this one.
+    shutil.rmtree(str(wd), ignore_errors=True)
+    wd.mkdir(parents=True)
     ev = str(wd / 'checks.log')
-    try:
-        dut = yosys.read_netlist(wd / 'dut.json', job.scope['dut'])
-        spec = yosys.read_netlist(wd / 'spec.json', job.scope['spec'])
-    except (OSError, ValueError, KeyError) as e:
-        detail = 'elaboration failed: {}'.format(e if rc == 0 else out.strip()[-2000:])
-        status = TIMEOUT if rc is None else ERROR
-        return {ob: {'status': status, 'detail': detail, 'evidence': ev}
-                for ob in obligations}
+    kind = job.scope['spec_kind']
+    outputs = (sorted(n for n, (d, _) in design.ports.items() if d == 'output')
+               if kind == 'properties' else None)
+    (wd / 'checks.ys').write_text(render_checks(job, design.spec_il, outputs))
+    rc, out = run_cmd(job.yosys + ['-q', '-l', 'checks.log', 'checks.ys'], wd, job.timeout)
     check = {
-        'interface': lambda: _interface(dut[0], spec[0], job.scope['spec_kind'], ev),
-        'fragment': lambda: _fragment(dut[1], spec[1], ev),
-        'spec.determinism': lambda: _determinism(rc, out, wd, ev),
+        'interface': lambda: _interface(design.dut, design.spec, kind, ev),
+        'fragment': lambda: _fragment(design.dut, design.spec, ev),
+        'spec.determinism': lambda: _determinism(wd, rc, out, ev),
+        'spec.domain': lambda: _domain(wd, outputs, rc, out, ev),
     }
     return {ob: check[ob]() for ob in obligations}
 
 
-def dut_ports(job):
-    """The elaborated ports of the DUT, {name: (direction, width)}, as the checks found
-    them."""
-    return yosys.read_netlist(job.workdir / 'checks' / 'dut.json', job.scope['dut'])[0]
-
-
 def expected_spec_ports(dut_ports, kind):
     """The ports the spec must have: those of the DUT for an executable spec. For a property
-    spec, every port of the DUT as an input, plus the output `holds_o` (the harnesses
-    connect the outputs of the DUT as inputs to the spec)."""
+    spec, every port of the DUT as an input: the proofs connect the outputs of the DUT to the
+    spec, whose assertions check them."""
     if kind == 'executable':
         return dict(dut_ports)
-    ports = {n: ('input', w) for n, (_, w) in dut_ports.items()}
-    ports[harness.HOLDS] = ('output', 1)
-    return ports
+    return {n: ('input', w) for n, (_, w) in dut_ports.items()}
 
 
-def _interface(dut_ports, spec_ports, kind, ev):
+def _interface(dut, spec, kind, ev):
     """The ports of the spec, with their directions and widths, are exactly those that the
     particular kind of spec requires for this DUT (see `expected_spec_ports`)."""
-    if kind == 'properties':
-        if harness.HOLDS in dut_ports:
-            return {'status': FAILED, 'evidence': ev,
-                    'detail': 'the DUT has a port {}, which a property spec needs for its '
-                              'result'.format(harness.HOLDS)}
-        if not any(d == 'output' for d, _ in dut_ports.values()):
-            return {'status': FAILED, 'evidence': ev, 'detail': 'the DUT has no outputs'}
-    expected = expected_spec_ports(dut_ports, kind)
-    if spec_ports == expected:
-        ports = {n: '{} {}'.format(d, w) for n, (d, w) in sorted(dut_ports.items())}
+    if kind == 'properties' and not any(d == 'output' for d, _ in dut.ports.values()):
+        return {'status': FAILED, 'evidence': ev, 'detail': 'the DUT has no outputs'}
+    expected = expected_spec_ports(dut.ports, kind)
+    if spec.ports == expected:
+        ports = {n: '{} {}'.format(d, w) for n, (d, w) in sorted(dut.ports.items())}
         return {'status': PROVEN, 'detail': 'ports {}'.format(ports), 'evidence': ev}
-    diff = sorted(set(expected.items()) ^ set(spec_ports.items()))
+    diff = sorted(set(expected.items()) ^ set(spec.ports.items()))
     return {'status': FAILED, 'evidence': ev,
             'detail': 'spec ports {} differ from the {} ports {} required by DUT ports {}; '
-                      'mismatching: {}'.format(spec_ports, kind, expected, dut_ports, diff)}
+                      'mismatching: {}'.format(spec.ports, kind, expected, dut.ports, diff)}
 
 
-def _fragment(dut_cells, spec_cells, ev):
-    """Neither design has state or formal cells, so a one-step proof covers every input."""
+def _fragment(dut, spec, ev):
+    """Neither design has state, so a one-step proof covers every input. Their only formal
+    cells are assertions and assumptions checked in every state, and messages: no cover
+    statements, no clocked or initial properties, no free or constrained values."""
     problems = []
-    for who, found in (('DUT', dut_cells), ('spec', spec_cells)):
-        state, formal = yosys.state_cells(found), yosys.formal_cells(found)
+    for who, netlist in (('DUT', dut), ('spec', spec)):
+        state = yosys.state_cells(netlist.cells)
         if state:
             problems.append('{} has state cells {}'.format(who, state))
-        if formal:
-            problems.append('{} has formal cells {}'.format(who, formal))
+        other = [c for c in yosys.formal_cells(netlist.cells)
+                 if c not in (yosys.PROPERTY, '$print')]
+        if other:
+            problems.append('{} has formal cells {}'.format(who, other))
+        flavors = sorted({p.flavor for p in netlist.properties} - set(yosys.PROPERTY_FLAVORS))
+        if flavors:
+            problems.append('{} has properties of flavor {}'.format(who, flavors))
+        if any(p.triggered for p in netlist.properties):
+            problems.append('{} has clocked or initial properties'.format(who))
     if problems:
         return {'status': UNSUPPORTED, 'evidence': ev,
-                'detail': '; '.join(problems) + ' (only stateless, assertion-free '
-                                                'combinational designs are supported)'}
-    return {'status': PROVEN, 'detail': 'no state or formal cells in DUT or spec',
-            'evidence': ev}
+                'detail': '; '.join(problems) + ' (only stateless combinational designs, '
+                          'with immediate assertions and assumptions, are supported)'}
+    return {'status': PROVEN, 'evidence': ev,
+            'detail': 'no state in DUT or spec, and only immediate assertions and assumptions'}
 
 
-def _determinism(rc, out, wd, ev):
-    """The spec's outputs do not depend on how its undefined and undriven bits are
-    resolved, so the spec defines a single expected value for every input: no input makes
-    two independently resolved copies of the spec disagree."""
-    log = wd / 'determinism.log'
+def _sat(log, rc, out, ev, success, failure):
+    """The verdict of a `sat` run logged to `log`, by a Yosys run that returned `rc` and
+    printed `out`: PROVEN, with the detail `success[1]`, if `sat` printed `success[0]`;
+    FAILED, with `failure[1]`, if it printed `failure[0]`."""
     text = log.read_text() if log.exists() else ''
+    if success[0] in text:
+        return {'status': PROVEN, 'detail': success[1], 'evidence': str(log)}
+    if failure[0] in text:
+        return {'status': FAILED, 'detail': failure[1], 'evidence': str(log)}
+    return _no_result(log, rc, out, ev)
+
+
+def _no_result(log, rc, out, ev):
     if rc is None:
         return {'status': TIMEOUT, 'detail': 'yosys timed out', 'evidence': ev}
-    if rc == 0 and yosys.SAT_SUCCESS in text:
-        return {'status': PROVEN, 'evidence': str(log),
-                'detail': 'spec outputs do not depend on undefined bits'}
-    if yosys.SAT_FAIL in text:
-        return {'status': FAILED, 'evidence': str(log),
-                'detail': 'some spec output is undefined for some input'}
     return {'status': ERROR, 'evidence': ev,
-            'detail': 'no determinism result: ' + out.strip()[-2000:]}
+            'detail': 'no result in {}: {}'.format(log.name, out.strip()[-2000:])}
+
+
+def _determinism(wd, rc, out, ev):
+    """The spec does not depend on how its undefined and undriven bits are resolved: its
+    domain does not, and within its domain, neither do its outputs or the properties that it
+    states. So the spec defines a single function or predicate on its domain."""
+    domain = _sat(wd / 'determinism_domain.log', rc, out, ev,
+                  (yosys.SAT_SUCCESS, ''),
+                  (yosys.SAT_FAIL, 'the domain of the spec depends on undefined bits'))
+    if domain['status'] != PROVEN:
+        return domain
+    return _sat(wd / 'determinism.log', rc, out, ev,
+                (yosys.SAT_SUCCESS, 'the domain of the spec, and its outputs and properties '
+                                    'within it, do not depend on undefined bits'),
+                (yosys.SAT_FAIL, 'some output or property of the spec is undefined for some '
+                                 'input in its domain'))
+
+
+def _domain(wd, outputs, rc, out, ev):
+    """The domain of the spec is a non-empty set of inputs of the DUT: some input satisfies
+    the spec module's own assumptions, and those of a property spec do not depend on the
+    outputs of the DUT, which would make them constrain the DUT instead of its inputs."""
+    if outputs:
+        log = wd / 'domain_cone.log'
+        text = log.read_text().strip() if log.exists() else ''
+        if text != '0 objects.':
+            if text.endswith('objects.'):
+                return {'status': FAILED, 'evidence': str(log),
+                        'detail': 'an assumption of the spec depends on an output of the DUT '
+                                  '({})'.format(', '.join(outputs))}
+            return _no_result(log, rc, out, ev)
+    return _sat(wd / 'domain.log', rc, out, ev,
+                (yosys.SAT_MODEL, 'some input satisfies the assumptions of the spec' +
+                 (', which depend on inputs of the DUT only' if outputs else '')),
+                (yosys.SAT_NO_MODEL, 'no input satisfies the assumptions of the spec: its '
+                                     'domain is empty'))

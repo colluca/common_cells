@@ -23,12 +23,6 @@ def test_unsupported_feature_runs_nothing(fx):
     assert report['claim'] == UNVERIFIED
     [scope] = report['obligations']
     assert scope['status'] == ERROR and scope['detail'].startswith('data.fragment ')
-    assert not (fx.builddir / 'fixture_lzc').exists()
-
-
-def test_unknown_filter_parameter_is_an_error(fx):
-    rc, _ = fx.run('prove', 'fixture_lzc', '--scope', fx.scope, '--flist', fx.flist,
-                   '--builddir', fx.builddir, '--only', 'Depth=2')
-    assert rc != 0
-    assert 'unknown parameters' in fx.report()['obligations'][0]['detail']
+    assert report['ip'] == 'fixture_lzc'
+    assert [p.name for p in (fx.builddir / 'fixture_lzc').iterdir()] == ['report.json']
 

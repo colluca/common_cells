@@ -109,8 +109,8 @@ def test_spec_change(repo):
         'ip_rtl': set()}
 
 
-def test_spec_moved_to_another_file(repo):
-    # Found by the module it declares.
+def test_spec_moved_to_another_directory(repo):
+    # Found by its file name, wherever it is.
     repo.git('mv', 'formal/ip_exe/ip_exe_spec.sv', 'src/ip_exe_spec.sv')
     repo.commit({})
     assert repo.flagged('ip_exe') == {('formal/ip_exe/ip_exe_spec.sv', 'Canonical spec changed'),
@@ -118,9 +118,9 @@ def test_spec_moved_to_another_file(repo):
 
 
 def test_named_spec_module(repo):
-    repo.commit({'lib/golden.sv': 'module golden_exe; endmodule\n'})
+    repo.commit({'lib/golden_exe.sv': 'module golden_exe; endmodule\n'})
     assert repo.flagged('ip_exe') == set()
-    assert repo.flagged('ip_exe', spec='golden_exe') == {('lib/golden.sv',
+    assert repo.flagged('ip_exe', spec='golden_exe') == {('lib/golden_exe.sv',
                                                           'Canonical spec changed')}
 
 
@@ -138,10 +138,15 @@ def test_rtl_as_spec_change(repo):
 
 
 def test_rtl_as_spec_moved_to_another_file(repo):
+    # The file named after the module is removed; the new file is not the module's.
     repo.git('mv', 'src/ip_rtl.sv', 'src/moved.sv')
     repo.commit({})
-    assert repo.flagged('ip_rtl') == {('src/ip_rtl.sv', 'RTL-as-spec changed'),
-                                      ('src/moved.sv', 'RTL-as-spec changed')}
+    assert repo.flagged('ip_rtl') == {('src/ip_rtl.sv', 'RTL-as-spec changed')}
+
+
+def test_other_files_that_declare_the_spec_module_are_not_flagged(repo):
+    repo.commit({'src/other.sv': 'module other; endmodule\nmodule ip_exe_spec; endmodule\n'})
+    assert repo.flagged('ip_exe') == set()
 
 
 @pytest.mark.parametrize('ip, files, old, new', [
@@ -267,6 +272,31 @@ def test_cli_fails_if_the_revisions_cannot_be_compared(repo, monkeypatch):
     with pytest.raises(SystemExit) as e:
         run_cli('ip_exe', '--scope', 'formal/ip_exe/scope.yaml', '--base', 'no-such-revision')
     assert 'pulp-formal review' in str(e.value.code)
+
+
+def test_cli_reviews_every_ip_of_a_manifest(repo, monkeypatch):
+    repo.commit({'src/ip_rtl.sv': 'module ip_rtl; wire w; endmodule\n',
+                 'formal/ip_exe/ip_exe_spec.sv': 'module ip_exe_spec; wire w; endmodule\n'})
+    # Outside the repository, with scopes relative to the manifest.
+    manifest = repo.path.parent / 'manifest.yaml'
+    manifest.write_text('ips:\n' + ''.join(
+        '  - {{dut: {0}, scope: repo/formal/{0}/scope.yaml}}\n'.format(dut) for dut in IPS))
+    monkeypatch.chdir(str(repo.path))
+    rc, out = run_cli('--manifest', str(manifest), '--base', 'base', '--format', 'github')
+    assert rc == 0
+    singles = [run_cli(dut, '--scope', 'formal/{}/scope.yaml'.format(dut), '--base', 'base',
+                       '--format', 'github')[1] for dut in IPS]
+    assert out == ''.join(singles) and all(singles)
+
+
+def test_cli_names_the_ip_whose_review_fails(repo, tmp_path, monkeypatch):
+    manifest = tmp_path / 'manifest.yaml'
+    manifest.write_text('ips:\n  - {dut: ip_exe, scope: repo/formal/ip_exe/scope.yaml}\n'
+                        '  - {dut: ip_out, scope: elsewhere/scope.yaml}\n')
+    monkeypatch.chdir(str(repo.path))
+    with pytest.raises(SystemExit) as e:
+        run_cli('--manifest', str(manifest), '--base', 'base')
+    assert 'pulp-formal review: ip_out: the scope' in str(e.value.code)
 
 
 def test_github_annotations_are_escaped():

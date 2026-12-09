@@ -12,7 +12,7 @@ from pulp_formal.report import (ERROR, FAILED, MISSING, PARTIAL, PROVEN, RTL_AS_
                                 UNSUPPORTED, UNVERIFIED, VERIFIED)
 
 ALL_WIDTHS = range(1, 9)
-OBLIGATIONS = ('fragment', 'spec.determinism')
+OBLIGATIONS = ('fragment', 'spec.determinism', 'spec.domain', 'composition')
 
 
 def prove(fx, widths=None, spec=None):
@@ -55,13 +55,6 @@ def test_stateful_rtl_spec_is_unsupported(fx):
     assert_not_accepted(rc, report)
 
 
-def test_restricted_run_is_not_accepted(fx):
-    rc, report = prove(fx, widths='2')
-    assert all_equal(report, 'spec.determinism', (2,), PROVEN)
-    assert report['claim'] == UNVERIFIED
-    assert_not_accepted(rc, report)
-
-
 def test_rtl_spec_cannot_name_another_spec_module(fx):
     rc, report = prove(fx, spec='fixture_lzc_spec')
     assert report['obligations'][0]['status'] == ERROR
@@ -78,3 +71,4 @@ def test_missing_spec_does_not_make_the_rtl_its_own_spec(fx):
     assert all_equal(report, 'conformance', (2,), MISSING)
     assert report['claim'] not in (PARTIAL, RTL_AS_SPEC)
     assert_not_accepted(rc, report)
+

@@ -23,7 +23,9 @@ def parse_scope(text):
     """Validate the text of a scope file; returns the scope, with the defaults of omitted
     fields filled in."""
     try:
-        scope = fastjsonschema.validate(SCHEMA, yaml.safe_load(text))
+        # An empty file, e.g. one with only comments, is a scope with every field omitted.
+        data = yaml.safe_load(text)
+        scope = fastjsonschema.validate(SCHEMA, {} if data is None else data)
     except yaml.YAMLError as e:
         raise ScopeError('invalid YAML: {}'.format(e))
     except fastjsonschema.JsonSchemaValueException as e:
@@ -73,9 +75,13 @@ def configurations(scope):
         yield dict(zip(names, combo))
 
 
+# The ID and directory name of the single configuration of a scope without parameters.
+DEFAULT_CONFIG = 'default'
+
+
 def config_id(cfg):
-    return ','.join('{}={}'.format(k, v) for k, v in cfg.items())
+    return ','.join('{}={}'.format(k, v) for k, v in cfg.items()) or DEFAULT_CONFIG
 
 
 def config_dirname(cfg):
-    return '_'.join('{}-{}'.format(k, v) for k, v in cfg.items())
+    return '_'.join('{}-{}'.format(k, v) for k, v in cfg.items()) or DEFAULT_CONFIG

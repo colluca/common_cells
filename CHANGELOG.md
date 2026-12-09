@@ -7,9 +7,9 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 ## [Unreleased]
 ### Added
 - `cc_stream_downsizer`, `cc_stream_upsizer`: Add ready/valid stream width converters
-- `formal`: Add pulp-formal (`formal/pulp-formal`), a Python package with a fail-closed runner that checks an IP against a canonical spec, an executable model or a complete set of properties, and reports exactly what was proven.
+- `formal`: Add pulp-formal (`formal/pulp-formal`), a Python package with a fail-closed runner that checks an IP against a canonical spec, an executable model or a complete set of properties, and reports exactly what was proven. `make -C formal spec_status` shows the status of every IP.
 - `cc_boxcar`, `cc_onehot`, `cc_popcount`, `cc_binary_to_gray`, `cc_ecc_encode`, `cc_stream_join_dynamic`: Add canonical executable specs (`formal/cc_<ip>/`), checked by pulp-formal
-- `cc_stream_join`: The RTL is the canonical spec (`formal/cc_stream_join/`), as it trivially instantiates `cc_stream_join_dynamic` with every input selected
+- `cc_stream_join`, `cc_stream_filter`: The RTL is the canonical spec (`formal/cc_<ip>/`)
 - `cc_gray_to_binary`: Add a canonical property spec (`formal/cc_gray_to_binary/`), the inverse of `cc_binary_to_gray`, checked by pulp-formal
 
 ### Changed

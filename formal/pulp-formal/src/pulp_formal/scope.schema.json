@@ -4,7 +4,6 @@
   "description": "What pulp-formal proves for one IP: the parameter values, and the settings of the proof method. The DUT, the spec and their sources are given on the command line. Omitted fields take their default, which is the strictest setting wherever settings differ in strictness. Checks that a schema cannot express (ranges are not empty, ...) are done by pulp-formal when it loads the scope.",
   "type": "object",
   "additionalProperties": false,
-  "required": ["parameters"],
   "properties": {
     "fragment": {
       "const": "combinational",
@@ -14,12 +13,12 @@
     "spec_kind": {
       "enum": ["executable", "properties", "rtl"],
       "default": "executable",
-      "description": "Form of the canonical spec. executable: a model with the ports of the DUT, whose outputs must equal those of the DUT. properties: a predicate whose inputs are all ports of the DUT, inputs and outputs alike, and whose single output holds_o is set when the values on the output ports of the DUT are correct for the values on its input ports. rtl: the RTL of the DUT is its own spec, so there is nothing to prove; the DUT is only checked to be a valid spec."
+      "description": "Form of the canonical spec. executable: a model with the ports of the DUT, whose outputs must equal those of the DUT. properties: a module whose inputs are all ports of the DUT, inputs and outputs alike, and whose assertions hold when the values on the output ports of the DUT are correct for the values on its input ports. rtl: the RTL of the DUT is its own spec, so there is nothing to prove against it; the DUT is only checked to be a valid spec. In all three, the assumptions of the spec module itself define its input domain."
     },
     "parameters": {
-      "description": "Parameters of the DUT and spec, by name, with the values to prove. Every combination of values is one configuration.",
+      "description": "Parameters of the DUT and spec, by name, with the values to prove. Every combination of values is one configuration. A parameter that is not listed keeps its default value; without any, there is a single configuration, named default.",
       "type": "object",
-      "minProperties": 1,
+      "default": {},
       "propertyNames": {"$ref": "#/definitions/identifier"},
       "additionalProperties": {"$ref": "#/definitions/parameter"}
     }

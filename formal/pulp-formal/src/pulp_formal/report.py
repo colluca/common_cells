@@ -12,11 +12,10 @@ from .scope import configurations
 # Status of a single obligation. Only PROVEN counts towards a claim.
 PROVEN = 'PROVEN'            # established by the runner's method
 FAILED = 'FAILED'            # a valid counterexample exists
-BOUNDED = 'BOUNDED'          # checked to a finite depth only
 TIMEOUT = 'TIMEOUT'          # the tool ran out of time
 UNKNOWN = 'UNKNOWN'          # the tool could not decide
 UNSUPPORTED = 'UNSUPPORTED'  # outside the fragment this runner can check soundly
-ERROR = 'ERROR'              # invalid run, tool failure, or run rejected by the audit
+ERROR = 'ERROR'              # invalid run or tool failure
 MISSING = 'MISSING'          # expected but not run
 
 # Overall claims, derived only by `Report.claim`.
@@ -27,20 +26,21 @@ UNVERIFIED = 'UNVERIFIED'
 # for every declared configuration. Nothing was proven against it, so it is not "verified".
 RTL_AS_SPEC = 'RTL_AS_SPEC_FOR_DECLARED_CONFIGURATIONS'
 
-# The claims for which every declared obligation is proven, on a full run.
+# The claims for which every declared obligation is proven.
 ACCEPTED = (VERIFIED, RTL_AS_SPEC)
 
 
 class Report:
     """The result of one run: what was asked for, and the status of every obligation.
 
-    The claim and its blockers are derived from the obligations and the run options,
-    never set directly.
+    The claim and its blockers are derived from the scope and the obligations, never set
+    directly.
     """
 
-    def __init__(self, filters, tools):
+    def __init__(self, tools, dut=None):
+        # The DUT is named on the command line, so a run whose scope fails to load names it too.
+        self.dut = dut
         self.generated_at = datetime.datetime.now(datetime.timezone.utc).isoformat()
-        self.filters = filters
         self.tools = tools
         self.scope = None
         self.obligations = []
@@ -57,7 +57,7 @@ class Report:
 
     @property
     def ip(self):
-        return self.scope['dut'] if self.scope else None
+        return self.scope['dut'] if self.scope else self.dut
 
     @property
     def rtl_as_spec(self):
@@ -76,13 +76,11 @@ class Report:
 
     @property
     def blockers(self):
-        """Reasons why some declared obligation is not proven on a full run; empty if all
-        are, i.e. if the claim is one of ACCEPTED."""
+        """Reasons why some declared obligation is not proven; empty if all are, i.e. if
+        the claim is one of ACCEPTED."""
         blockers = []
         if not self.scope_ok:
             blockers.append('scope is invalid')
-        if self.filters:
-            blockers.append('run restricted with --only')
         counts = {}
         for o in self.obligations:
             if o['status'] != PROVEN:
@@ -110,7 +108,6 @@ class Report:
 
     def to_dict(self):
         d = {'generated_at': self.generated_at,
-             'filters': {k: sorted(v) for k, v in self.filters.items()},
              'tools': self.tools, 'ip': self.ip, 'claim': self.claim,
              'blockers': self.blockers}
         if self.scope:
@@ -137,7 +134,7 @@ class Report:
             print('  configurations proven: {} of {} declared'.format(
                 len(d['proven_configurations']), d['declared_configurations']))
             print('  parameters: {}'.format('; '.join(
-                '{} {}'.format(n, _describe(v)) for n, v in d['parameters'].items())))
+                '{} {}'.format(n, _describe(v)) for n, v in d['parameters'].items()) or 'none'))
         for b in self.blockers:
             print('  blocker: {}'.format(b))
         for o in self.obligations:

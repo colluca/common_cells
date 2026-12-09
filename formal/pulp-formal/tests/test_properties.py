@@ -5,23 +5,21 @@
 
 A property spec must be complete: for every input, at most one output satisfies it
 (uniqueness) and at least one does (totality). As in test_gate, each negative test feeds the
-runner a faulty spec, a faulty implementation or a tampered proof setup, and checks that it
-is rejected with the right status.
+runner a faulty spec or a faulty implementation, and checks that it is rejected with the right
+status.
 """
-
-from unittest import mock
 
 import pytest
 
-from conftest import all_equal, tampered
-from pulp_formal import checks, harness
-from pulp_formal.report import BOUNDED, ERROR, FAILED, MISSING, PROVEN, VERIFIED
+from conftest import all_equal
+from pulp_formal import checks, harness, yosys
+from pulp_formal.report import ERROR, FAILED, MISSING, PROVEN, VERIFIED
 
 ALL_WIDTHS = range(1, 9)
 PROPS = 'spec/fixture_lzc_props.sv'
-OBLIGATIONS = ('interface', 'fragment', 'spec.determinism', 'spec.uniqueness',
-               'spec.totality', 'conformance')
-PROOFS = ('spec.uniqueness', 'spec.totality', 'conformance')
+OBLIGATIONS = ('interface', 'fragment', 'spec.determinism', 'spec.domain', 'spec.uniqueness',
+               'spec.totality', 'conformance', 'composition')
+PROOFS = ('spec.uniqueness', 'spec.totality', 'conformance', 'composition')
 
 
 def prove(fx, widths=None, spec='fixture_lzc_props'):
@@ -51,7 +49,7 @@ def test_correct_spec_is_proven(fx):
     # cnt_o is left free for an all-zero input.
     ("((in_i == '0) ? (cnt_o == '0) : first_one)", "((in_i == '0) ? 1'b1 : first_one)"),
     # empty_o is left free.
-    ("(empty_o == (in_i == '0)) && ", ''),
+    ("empty: assert (empty_o == (in_i == '0));", ''),
 ])
 def test_incomplete_spec_fails_uniqueness(fx, old, new):
     fx.mutate(PROPS, old, new)
@@ -98,9 +96,9 @@ def test_wrong_dut_fails_conformance(fx):
 # Interface ------------------------------------------------------------------------------
 
 @pytest.mark.parametrize('old, new', [
-    # An extra output besides holds_o.
-    ('output logic                holds_o\n);',
-     "output logic                holds_o,\n  output logic extra_o\n);\n"
+    # An output: a property spec has none.
+    ('input  logic                empty_o\n);',
+     "input  logic                empty_o,\n  output logic extra_o\n);\n"
      "  assign extra_o = 1'b0;"),
     # An output port of the DUT with the wrong width.
     ('input  logic [CntWidth-1:0] cnt_o,', 'input  logic [CntWidth:0]   cnt_o,'),
@@ -121,61 +119,25 @@ def test_executable_spec_is_not_a_property_spec(fx):
 
 
 def test_interface_requirements_of_property_specs():
-    ev = 'log'
-    spec = {'a_i': ('input', 1), 'holds_o': ('output', 1)}
-    no_outputs = checks._interface({'a_i': ('input', 1)}, spec, 'properties', ev)
+    def netlist(ports):
+        return yosys.Netlist(ports, [], [])
+
+    no_outputs = checks._interface(netlist({'a_i': ('input', 1)}),
+                                   netlist({'a_i': ('input', 1)}), 'properties', 'log')
     assert no_outputs['status'] == FAILED and 'no outputs' in no_outputs['detail']
-    clash = checks._interface({'holds_o': ('output', 1)}, {}, 'properties', ev)
-    assert clash['status'] == FAILED and 'holds_o' in clash['detail']
+
+
+def test_spec_without_assertions_is_an_error(fx):
+    fx.mutate(PROPS, "empty: assert (empty_o == (in_i == '0));", '')
+    fx.mutate(PROPS, "count: assert ((in_i == '0) ? (cnt_o == '0) : first_one);", '')
+    rc, report = prove(fx, widths='2')
+    assert all_equal(report, 'conformance', (2,), ERROR)
+    assert all_equal(report, 'spec.uniqueness', (2,), FAILED)
+    assert_not_accepted(rc, report)
 
 
 def test_harness_rejects_ports_it_cannot_represent():
     with pytest.raises(harness.HarnessError, match='plain identifiers'):
-        harness.conformance_top({'a i': ('input', 1), 'z_o': ('output', 1)})
+        harness.pair_top({'a i': ('input', 1), 'z_o': ('output', 1)}, True)
     with pytest.raises(harness.HarnessError, match='neither inputs nor outputs'):
         harness.uniqueness_top({'io': ('inout', 1), 'z_o': ('output', 1)})
-
-
-# Tampered proof setups ------------------------------------------------------------------
-
-def without_model_checks(text):
-    return '\n'.join(l for l in text.splitlines() if not l.startswith('select ')) + '\n'
-
-
-@pytest.mark.parametrize('proof, obligation', [
-    ('uniqueness', 'spec.uniqueness'),
-    ('conformance', 'conformance'),
-])
-def test_added_assumption_is_rejected(fx, proof, obligation):
-    def edit(text):
-        return without_model_checks(text).replace(
-            'chformal -lower', 'chformal -lower\nchformal -assert -assert2assume')
-
-    with tampered(proof, edit):
-        rc, report = prove(fx, widths='2')
-    assert all_equal(report, obligation, (2,), ERROR)
-    errors = [o['detail'] for o in report['obligations'] if o['status'] == ERROR]
-    assert all('rejected by audit' in d and '$assume' in d for d in errors)
-    assert_not_accepted(rc, report)
-
-
-def test_dropped_assertion_is_rejected(fx):
-    real = harness.uniqueness_top
-
-    def no_assert(ports):
-        return '\n'.join(l for l in real(ports).splitlines() if 'assert' not in l) + '\n'
-
-    with mock.patch.object(harness, 'uniqueness_top', no_assert), \
-            tampered('uniqueness', without_model_checks):
-        rc, report = prove(fx, widths='2')
-    assert all_equal(report, 'spec.uniqueness', (2,), ERROR)
-    errors = [o['detail'] for o in report['obligations'] if o['status'] == ERROR]
-    assert all('0 assertions' in d for d in errors)
-    assert_not_accepted(rc, report)
-
-
-def test_bounded_uniqueness_is_not_a_proof(fx):
-    with tampered('uniqueness', lambda text: text.replace('mode prove', 'mode bmc')):
-        rc, report = prove(fx, widths='2')
-    assert all_equal(report, 'spec.uniqueness', (2,), BOUNDED)
-    assert_not_accepted(rc, report)
