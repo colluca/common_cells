@@ -90,10 +90,17 @@ def review(args):
 
 def status(args):
     try:
-        text = render_status(load_manifest(args.manifest), args.flist, args.builddir)
+        text, metrics = render_status(load_manifest(args.manifest), args.flist, args.builddir)
     except (ManifestError, BindError) as e:
         raise SystemExit('pulp-formal status: {}'.format(e))
     sys.stdout.write(text)
+    if args.plot:
+        try:
+            from .plot import plot
+            plot(metrics, args.plot)
+        except ImportError as e:
+            raise SystemExit("pulp-formal status: --plot needs matplotlib: "
+                             "pip install 'pulp-formal[plot]' ({})".format(e))
     # A report of the reports: `prove` is the gate.
     return 0
 
@@ -150,6 +157,9 @@ def build_parser():
                         '`bender script flist-plus -n`; each <module>.sv holds an IP')
     s.add_argument('--builddir', default='build',
                    help='where `prove` wrote <ip>/report.json (default: build)')
+    s.add_argument('--plot', metavar='FILE',
+                   help='also draw pie charts of the global metrics, in the format of the '
+                        'extension of FILE, e.g. .png; needs pulp-formal[plot]')
     s.set_defaults(func=status)
 
     return ap

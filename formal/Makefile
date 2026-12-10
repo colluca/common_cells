@@ -76,7 +76,7 @@ PULP_FORMAL      := $(PULP_FORMAL_VENV)/bin/pulp-formal
 $(PULP_FORMAL_VENV)/installed: $(PULP_FORMAL_DIR)/pyproject.toml | $(FORMAL_BUILDDIR)
 	$(PYTHON) -m venv $(PULP_FORMAL_VENV)
 	$(PULP_FORMAL_VENV)/bin/pip install -q --upgrade pip
-	$(PULP_FORMAL_VENV)/bin/pip install -q -e '$(PULP_FORMAL_DIR)[test]'
+	$(PULP_FORMAL_VENV)/bin/pip install -q -e '$(PULP_FORMAL_DIR)[test,plot]'
 	touch $@
 
 $(SPEC_CHECKS): %.check: $(FORMAL_FLIST) $(PULP_FORMAL_VENV)/installed | $(FORMAL_BUILDDIR)
@@ -107,10 +107,11 @@ $(IPS_FLIST): ../Bender.yml ../Bender.lock | $(FORMAL_BUILDDIR)
 	cd .. && $(BENDER) checkout
 	cd .. && $(BENDER) script flist-plus -n -t cc_no_deprecated > formal/$@
 
-# Verification status of every IP, from the reports of an earlier `make spec_checks`.
+# Verification status of every IP, from the reports of an earlier `make spec_checks`, also
+# drawn as pie charts in build/spec_status.png.
 spec_status: spec_manifest $(IPS_FLIST) $(PULP_FORMAL_VENV)/installed
 	$(PULP_FORMAL) status --manifest $(SPEC_MANIFEST) --flist $(IPS_FLIST) \
-		--builddir $(FORMAL_BUILDDIR)
+		--builddir $(FORMAL_BUILDDIR) --plot $(FORMAL_BUILDDIR)/spec_status.png
 
 # Changes since REVIEW_BASE that need manual review of the canonical spec of an IP.
 # REVIEW_HEAD is a revision, or empty for the working tree, with its staged, unstaged and

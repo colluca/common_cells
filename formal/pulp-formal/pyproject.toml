@@ -18,6 +18,7 @@ dependencies = [
 
 [project.optional-dependencies]
 test = ["pytest>=7"]
+plot = ["matplotlib>=3.3"]
 
 [project.scripts]
 pulp-formal = "pulp_formal.cli:main"

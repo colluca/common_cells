@@ -142,6 +142,7 @@ Unknown keys and duplicate DUTs are errors. Every other option applies to every 
 
 ```sh
 pulp-formal status --manifest <manifest.yaml> --flist <file list> [--builddir build]
+                   [--plot <file>]
 ```
 
 prints the verification status of every IP of a package, from the reports that an earlier

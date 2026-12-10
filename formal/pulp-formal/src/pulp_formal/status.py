@@ -6,9 +6,14 @@
 The IPs are the modules of the package's sources, each in the file named after it,
 `<module>.sv`, as for specs. An IP has a spec if the manifest lists it. Nothing is proven
 here: the claims and statuses are those of the reports, as they were written.
+
+The size of a separate spec, `<spec>.sv` next to the scope, is compared with that of the
+RTL, `<dut>.sv` in the sources, in lines of code. Only these two files are counted, not the
+modules they instantiate.
 """
 
 import json
+import re
 from pathlib import Path
 
 from . import bind
@@ -32,13 +37,34 @@ COLUMNS = OBLIGATIONS['properties']
 SEVERITY = (FAILED, ERROR, TIMEOUT, UNKNOWN, UNSUPPORTED, MISSING)
 # A cell of an obligation that does not apply.
 NONE = '-'
+# The kind of spec of an IP that has a spec but no report, or an invalid scope.
+UNKNOWN_KIND = 'unknown'
 
 
-def ips(flist, duts):
-    """The IPs: the modules of the sources that the slang command file `flist` lists, and
-    the DUTs `duts`."""
-    stems = {path.stem for path in bind.sources(flist)}
+def ips(stems, duts):
+    """The IPs: the modules of the source files named `stems`, and the DUTs `duts`."""
     return sorted({s for s in stems if not s.endswith(NOT_IPS)} | set(duts))
+
+
+def code_lines(path):
+    """The lines of the HDL file `path` that are neither blank nor only comments."""
+    text = re.sub(r'/\*.*?\*/', '', Path(path).read_text(), flags=re.S)
+    return sum(1 for line in text.splitlines() if line.split('//')[0].strip())
+
+
+def spec_sizes(manifest, reports, sources):
+    """The lines of code of the spec and of the RTL, by DUT, of the DUTs of `manifest` with a
+    separate spec whose files are found. `sources` maps file stems to the source files."""
+    sizes = {}
+    for entry in manifest:
+        report = reports[entry['dut']]
+        if not report or 'spec' not in report or report['spec']['kind'] == 'rtl':
+            continue
+        spec = Path(entry['scope']).parent / (report['spec']['module'] + '.sv')
+        rtl = sources.get(entry['dut'])
+        if spec.is_file() and rtl:
+            sizes[entry['dut']] = (code_lines(spec), code_lines(rtl))
+    return sizes
 
 
 def read_report(builddir, dut):
@@ -78,12 +104,30 @@ def row(ip, has_spec, report):
 
 
 def status(manifest, flist, builddir):
-    """The status of every IP, as text: a summary, then one row per IP. `manifest` holds the
-    entries of the manifest."""
+    """The status of every IP: as text, a summary then one row per IP, and its `metrics`.
+    `manifest` holds the entries of the manifest."""
     duts = [e['dut'] for e in manifest]
     reports = {dut: read_report(builddir, dut) for dut in duts}
-    rows = [row(ip, ip in reports, reports.get(ip)) for ip in ips(flist, duts)]
-    return render(sorted(rows, key=order), reports)
+    sources = {path.stem: path for path in bind.sources(flist)}
+    rows = [row(ip, ip in reports, reports.get(ip)) for ip in ips(sources, duts)]
+    sizes = spec_sizes(manifest, reports, sources)
+    return render(sorted(rows, key=order), reports, sizes), metrics(rows, sizes)
+
+
+def metrics(rows, sizes):
+    """The global metrics of the rows: the number of IPs, of verified IPs, and of IPs with a
+    spec by kind, in gate order, and the `sizes` of the specs (see `spec_sizes`). An IP whose
+    kind is unknown (no report, or an invalid scope) is counted as UNKNOWN_KIND."""
+    kinds = {}
+    for r in rows:
+        if r[1] != NO_SPEC:
+            kind = r[2] if r[2] != NONE else UNKNOWN_KIND
+            kinds[kind] = kinds.get(kind, 0) + 1
+    order = list(OBLIGATIONS) + [UNKNOWN_KIND]
+    return {'ips': len(rows),
+            'verified': sum(r[1] == STATES[VERIFIED] for r in rows),
+            'kinds': {k: kinds[k] for k in order if k in kinds},
+            'sizes': sizes}
 
 
 def order(row):
@@ -98,7 +142,7 @@ def order(row):
     return rank, row[0]
 
 
-def render(rows, reports):
+def render(rows, reports, sizes):
     counts = {}
     for r in rows:
         counts[r[1]] = counts.get(r[1], 0) + 1
@@ -111,8 +155,12 @@ def render(rows, reports):
         'configurations proven: {} of {} declared'.format(
             sum(len(d['proven_configurations']) for d in domains),
             sum(d['declared_configurations'] for d in domains)),
-        '',
     ]
+    if sizes:
+        spec, rtl = (sum(s[i] for s in sizes.values()) for i in (0, 1))
+        lines.append('spec size: {} lines for {} lines of RTL ({:.2f}x), over {} IPs with a '
+                     'separate spec'.format(spec, rtl, spec / rtl if rtl else 0, len(sizes)))
+    lines.append('')
     table = [['IP', 'state', 'spec'] + list(COLUMNS)] + rows
     widths = [max(len(r[i]) for r in table) for i in range(len(table[0]))]
     lines += ['  '.join(c.ljust(w) for c, w in zip(r, widths)).rstrip() for r in table]
