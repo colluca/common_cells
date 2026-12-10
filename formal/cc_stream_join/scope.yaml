@@ -1,0 +1,10 @@
+# yaml-language-server: $schema=../pulp-formal/src/pulp_formal/scope.schema.json
+# Copyright 2026 ETH Zurich and University of Bologna.
+# Solderpad Hardware License, Version 0.51, see LICENSE for details.
+# SPDX-License-Identifier: SHL-0.51
+
+# A trivial composition of cc_stream_join_dynamic, which is verified against its own spec:
+# a separate spec would only restate the RTL.
+spec_kind: rtl
+parameters:
+  NumInp: {range: [1, 64]}

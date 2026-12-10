@@ -25,11 +25,33 @@ def test_omitted_fields_take_the_strictest_default(fx):
     assert load(fx)['fragment'] == 'combinational'
 
 
+def test_spec_kind_defaults_to_executable(fx):
+    assert load(fx)['spec_kind'] == 'executable'
+
+
+@pytest.mark.parametrize('text', [
+    'spec_kind: rtl\n',                  # parameters omitted
+    'spec_kind: rtl\nparameters: {}\n',  # no parameters listed
+])
+def test_scope_without_parameters_has_one_default_configuration(text):
+    s = sc.parse_scope(text)
+    assert s['parameters'] == {}
+    configs = list(sc.configurations(s))
+    assert configs == [{}]
+    assert (sc.config_id(configs[0]), sc.config_dirname(configs[0])) == ('default', 'default')
+
+
+def test_empty_scope_takes_every_default():
+    for text in ('', '# Only a comment.\n'):
+        s = sc.parse_scope(text)
+        assert (s['spec_kind'], s['fragment'], s['parameters']) == (
+            'executable', 'combinational', {})
+
+
 @pytest.mark.parametrize('edit, message', [
     # Structure, checked by scope.schema.json.
     (lambda s: s.update(extra=1), r"^data must not contain {'extra'}"),
-    (lambda s: s.pop('parameters'), r"^data must contain \['parameters'\]"),
-    (lambda s: s['parameters'].clear(), r'^data\.parameters '),
+    (lambda s: s.update(parameters=None), r'^data\.parameters must be object'),
     (lambda s: s['parameters']['Width'].update(rnge=[1, 2]),
      r"^data\.parameters\.Width must not contain {'rnge'}"),
     (lambda s: s['parameters'].update(Width=[1, 1]), r'^data\.parameters\.Width .* unique'),
@@ -39,6 +61,7 @@ def test_omitted_fields_take_the_strictest_default(fx):
      r'^data\.parameters\.Leading\[0\] must be integer or string'),
     # Features this runner does not support yet.
     (lambda s: s.update(fragment='sequential'), r'^data\.fragment '),
+    (lambda s: s.update(spec_kind='model'), r'^data\.spec_kind '),
     # Checked by load_scope.
     (lambda s: s['parameters'].update(Width={'range': [4, 2]}), 'empty range'),
 ])
@@ -50,6 +73,20 @@ def test_invalid_scopes_are_rejected(fx, edit, message):
 
 def test_spec_module_can_be_named(fx):
     assert load(fx, spec='golden_lzc')['spec'] == 'golden_lzc'
+
+
+def test_rtl_as_spec_is_its_own_spec(fx):
+    fx.edit_scope(lambda s: s.update(spec_kind='rtl'))
+    for spec in (None, 'fixture_lzc'):
+        s = load(fx, spec=spec)
+        assert (s['spec_kind'], s['spec']) == ('rtl', 'fixture_lzc')
+    with pytest.raises(sc.ScopeError, match='its own spec'):
+        load(fx, spec='fixture_lzc_spec')
+
+
+def test_invalid_yaml_is_rejected():
+    with pytest.raises(sc.ScopeError, match='invalid YAML'):
+        sc.parse_scope('parameters: {Width: [1')
 
 
 def test_missing_file_list_is_rejected(fx):

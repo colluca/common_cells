@@ -11,9 +11,14 @@ from pathlib import Path
 
 import yaml
 
+from .bind import BindError
 from .gate import run_obligations
-from .report import VERIFIED, Report
+from .manifest import ManifestError, load_manifest
+from .report import ACCEPTED, Report
+from .review import FORMATS, ReviewError
+from .review import review as run_review
 from .scope import ScopeError, load_scope
+from .status import status as render_status
 from .util import tool_version
 
 
@@ -22,40 +27,87 @@ def tool_versions(args):
             'sby': tool_version(args.sby, '--version')}
 
 
-def parse_pairs(values, what):
-    pairs = {}
-    for v in values:
-        key, sep, rest = v.partition('=')
-        if not sep or not key or not rest:
-            raise SystemExit('{}: expected KEY=VALUE, got {!r}'.format(what, v))
-        pairs[key] = rest
-    return pairs
+def targets(args):
+    """The (dut, scope, spec) of each IP to run on: those of the manifest, or the single one
+    on the command line."""
+    if args.manifest is None:
+        if args.dut is None or args.scope is None:
+            raise SystemExit('pulp-formal {}: give a DUT and --scope, or --manifest'.format(
+                args.cmd))
+        return [(args.dut, args.scope, args.spec)]
+    if args.dut is not None or args.scope is not None or args.spec is not None:
+        raise SystemExit('pulp-formal {}: --manifest names the IPs, their scopes and specs, '
+                         'so no DUT, --scope or --spec can be given'.format(args.cmd))
+    try:
+        return [(e['dut'], e['scope'], e['spec']) for e in load_manifest(args.manifest)]
+    except ManifestError as e:
+        raise SystemExit('pulp-formal {}: {}'.format(args.cmd, e))
 
 
 def prove(args):
-    only = {k: set(v.split(',')) for k, v in parse_pairs(args.only, '--only').items()}
-    report = Report(only, tool_versions(args))
+    ips = targets(args)
+    versions = tool_versions(args)
+    failed = [dut for dut, scope, spec in ips if prove_one(args, dut, scope, spec, versions)]
+    if len(ips) > 1:
+        print('{} of {} IPs accepted{}'.format(
+            len(ips) - len(failed), len(ips),
+            '; not accepted: ' + ', '.join(failed) if failed else ''))
+    return 1 if failed else 0
+
+
+def prove_one(args, dut, scope_path, spec, versions):
+    report = Report(versions, dut)
     try:
-        scope = load_scope(args.scope, args.flist, args.dut, args.spec)
-        unknown = set(only) - set(scope['parameters'])
-        if unknown:
-            raise ScopeError('unknown parameters passed to --only: {}'.format(sorted(unknown)))
+        scope = load_scope(scope_path, args.flist, dut, spec)
     except (OSError, yaml.YAMLError, ScopeError) as e:
         report.set_scope(None, error=str(e))
-        return finish(report, Path(args.builddir).resolve() / 'invalid_scope_report.json')
+        return finish(report, Path(args.builddir).resolve() / dut / 'report.json')
 
     report.set_scope(scope)
     builddir = Path(args.builddir).resolve() / scope['dut']
     tools = {'yosys': args.yosys, 'sby': args.sby, 'timeout': args.timeout}
-    report.add(run_obligations(scope, builddir, only, tools, args.jobs))
+    report.add(run_obligations(scope, builddir, tools, args.jobs))
     return finish(report, builddir / 'report.json')
 
 
 def finish(report, path):
     report.write(path)
     report.print_summary(path)
-    # Success only for a full run with every obligation proven.
-    return 0 if report.claim == VERIFIED else 1
+    # Success only with every obligation proven.
+    return 0 if report.claim in ACCEPTED else 1
+
+
+def review(args):
+    for dut, scope, spec in targets(args):
+        try:
+            result = run_review(dut, scope, args.base, args.head, spec)
+        except ReviewError as e:
+            raise SystemExit('pulp-formal review: {}: {}'.format(dut, e))
+        sys.stdout.write(FORMATS[args.format](result))
+    # Findings are warnings: the changes are reviewed in their pull request.
+    return 0
+
+
+def status(args):
+    try:
+        text, metrics = render_status(load_manifest(args.manifest), args.flist, args.builddir)
+    except (ManifestError, BindError) as e:
+        raise SystemExit('pulp-formal status: {}'.format(e))
+    sys.stdout.write(text)
+    if args.plot:
+        try:
+            from .plot import plot
+            plot(metrics, args.plot)
+        except ImportError as e:
+            raise SystemExit("pulp-formal status: --plot needs matplotlib: "
+                             "pip install 'pulp-formal[plot]' ({})".format(e))
+    # A report of the reports: `prove` is the gate.
+    return 0
+
+
+MANIFEST_HELP = ('YAML file listing the IPs to run on, in place of a DUT, --scope and --spec: '
+                 '`ips:` with one `{dut, scope, spec}` entry per IP, `spec` optional, '
+                 'scope paths relative to the manifest')
 
 
 def build_parser():
@@ -64,9 +116,10 @@ def build_parser():
     sub.required = True
 
     p = sub.add_parser('prove', help='run all obligations and write <builddir>/<ip>/report.json')
-    p.add_argument('dut', help='DUT module; also names the build directory')
+    p.add_argument('dut', nargs='?', help='DUT module; also names the build directory')
     p.add_argument('--spec', help='spec module (default: <dut>_spec)')
-    p.add_argument('--scope', required=True, help='scope.yaml of the DUT')
+    p.add_argument('--scope', help='scope.yaml of the DUT')
+    p.add_argument('--manifest', help=MANIFEST_HELP)
     p.add_argument('--flist', required=True,
                    help='slang command file (-F) with the DUT and spec sources, e.g. from '
                         '`bender script flist-plus`')
@@ -76,9 +129,38 @@ def build_parser():
     p.add_argument('--builddir', default='build', help='default: build')
     p.add_argument('--jobs', type=int, default=min(8, os.cpu_count() or 1))
     p.add_argument('--timeout', type=int, default=900, help='per tool run, in seconds')
-    p.add_argument('--only', action='append', default=[], metavar='PARAM=V1,V2',
-                   help='run only these values; the rest is reported MISSING')
     p.set_defaults(func=prove)
+
+    r = sub.add_parser('review', help='flag the changes since a base revision that need '
+                                      'manual functional review of the canonical spec of a DUT')
+    r.add_argument('dut', nargs='?', help='DUT module')
+    r.add_argument('--spec', help='spec module (default: <dut>_spec, or the DUT for an IP '
+                                  'that is its own spec)')
+    r.add_argument('--scope',
+                   help='scope.yaml of the DUT; every file in its directory is part of the spec')
+    r.add_argument('--manifest', help=MANIFEST_HELP)
+    r.add_argument('--base', required=True,
+                   help='base revision, e.g. the target branch of a pull request; changes are '
+                        'taken from its merge base with the head')
+    r.add_argument('--head', help='head revision (default: the working tree, with its staged, '
+                                  'unstaged and untracked changes)')
+    r.add_argument('--format', choices=sorted(FORMATS), default='text',
+                   help='text (also Markdown), or github: warning annotations')
+    r.set_defaults(func=review)
+
+    s = sub.add_parser('status', help='show the verification status of every IP, from the '
+                                      'reports of an earlier `prove`')
+    s.add_argument('--manifest', required=True,
+                   help='manifest of `prove`; the IPs that it lists have a spec')
+    s.add_argument('--flist', required=True,
+                   help='slang command file with the sources of the package, e.g. from '
+                        '`bender script flist-plus -n`; each <module>.sv holds an IP')
+    s.add_argument('--builddir', default='build',
+                   help='where `prove` wrote <ip>/report.json (default: build)')
+    s.add_argument('--plot', metavar='FILE',
+                   help='also draw pie charts of the global metrics, in the format of the '
+                        'extension of FILE, e.g. .png; needs pulp-formal[plot]')
+    s.set_defaults(func=status)
 
     return ap
 

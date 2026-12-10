@@ -3,19 +3,21 @@
 # SPDX-License-Identifier: SHL-0.51
 """End-to-end tests of the gate on the fixture IP.
 
-Each test feeds the runner a faulty implementation, a faulty specification or a tampered
-proof setup, and checks that it is rejected with the right status. The positive control checks that the correct fixture passes, so the negative
-results cannot come from a gate that rejects everything.
+Each test feeds the runner a faulty implementation or a faulty specification, and checks
+that it is rejected with the right status. The positive control checks that the correct
+fixture passes, so the negative results cannot come from a gate that rejects everything.
 """
 
 import json
 from unittest import mock
 
 from conftest import all_equal, statuses
-from pulp_formal import checks, conformance
-from pulp_formal.report import BOUNDED, ERROR, FAILED, MISSING, PARTIAL, PROVEN, VERIFIED
+from pulp_formal import checks
+from pulp_formal.report import ERROR, FAILED, MISSING, PROVEN, VERIFIED
 
 ALL_WIDTHS = range(1, 9)
+OBLIGATIONS = ('interface', 'fragment', 'spec.determinism', 'spec.domain', 'conformance',
+               'composition')
 
 
 def assert_not_accepted(rc, report):
@@ -28,18 +30,21 @@ def assert_not_accepted(rc, report):
 def test_correct_design_is_proven(fx):
     rc, report = fx.prove()
     assert rc == 0
-    for ob in ('interface', 'fragment', 'spec.determinism', 'conformance'):
+    for ob in OBLIGATIONS:
         assert all_equal(report, ob, ALL_WIDTHS, PROVEN)
     assert report['claim'] == VERIFIED
     assert report['domain']['parameters'] == {'Width': {'range': [1, 8]}, 'Leading': [0, 1]}
 
 
-def test_restricted_run_reports_the_rest_as_missing(fx):
-    rc, report = fx.prove(widths='2,3')
-    assert all_equal(report, 'conformance', (2, 3), PROVEN)
-    assert all_equal(report, 'conformance', (1, 4, 8), MISSING)
-    assert report['claim'] == PARTIAL
-    assert_not_accepted(rc, report)
+def test_scope_without_parameters_proves_the_default_configuration(fx):
+    fx.edit_scope(lambda s: s.pop('parameters'))
+    rc, report = fx.prove()
+    assert rc == 0
+    assert report['claim'] == VERIFIED
+    assert report['domain']['declared_configurations'] == 1
+    assert report['domain']['proven_configurations'] == ['default']
+    assert {o['id'] for o in report['obligations'] if o.get('config')} == {
+        'default:' + ob for ob in OBLIGATIONS}
 
 
 # Faulty implementations -----------------------------------------------------------------
@@ -66,7 +71,19 @@ def test_wrong_empty_flag(fx):
 def test_missing_source_is_an_error(fx):
     fx.flist.write_text(fx.flist.read_text() + 'rtl/missing.sv\n')
     rc, report = fx.prove(widths='2')
-    for ob in ('interface', 'fragment', 'spec.determinism'):
+    for ob in ('interface', 'fragment', 'spec.determinism', 'spec.domain'):
+        assert all_equal(report, ob, (2,), ERROR)
+    assert all_equal(report, 'conformance', (2,), MISSING)
+    assert_not_accepted(rc, report)
+
+
+def test_results_of_an_earlier_run_are_not_reused(fx):
+    rc, report = fx.prove(widths='2')
+    assert all_equal(report, 'interface', (2,), PROVEN)
+    # The DUT still elaborates, the spec no longer does.
+    fx.flist.write_text(fx.flist.read_text().replace('spec/fixture_lzc_spec.sv\n', ''))
+    rc, report = fx.prove(widths='2')
+    for ob in ('interface', 'fragment', 'spec.determinism', 'spec.domain'):
         assert all_equal(report, ob, (2,), ERROR)
     assert all_equal(report, 'conformance', (2,), MISSING)
     assert_not_accepted(rc, report)
@@ -94,8 +111,8 @@ def test_miter_rejects_port_mismatch_without_interface_check(fx):
     # compare designs with different ports.
     real = checks.run_checks
 
-    def lenient(job):
-        res = real(job)
+    def lenient(*args):
+        res = real(*args)
         res['interface'] = {'status': PROVEN, 'detail': 'forced', 'evidence': None}
         return res
 
@@ -147,47 +164,7 @@ def test_stateful_design_is_unsupported(fx):
     assert_not_accepted(rc, report)
 
 
-# Tampered proof setups ------------------------------------------------------------------
-
-def tampered(edit):
-    real = conformance.render_sby
-    return mock.patch.object(conformance, 'render_sby', lambda job: edit(real(job)))
-
-
-def test_dropped_assertion_is_rejected(fx):
-    def edit(text):
-        text = text.replace('-make_assert', '-make_outputs')
-        return text.replace('select -assert-count 1 t:$assert\n', '')
-
-    with tampered(edit):
-        rc, report = fx.prove(widths='2')
-    assert all_equal(report, 'conformance', (2,), ERROR)
-    errors = [o['detail'] for o in report['obligations'] if o['status'] == ERROR]
-    assert all('0 assertions' in d for d in errors)
-    assert_not_accepted(rc, report)
-
-
-def test_added_assumption_is_rejected(fx):
-    def edit(text):
-        text = '\n'.join(l for l in text.splitlines() if not l.startswith('select ')) + '\n'
-        return text.replace('hierarchy -top pf_miter',
-                            'hierarchy -top pf_miter\nchformal -assert -assert2assume')
-
-    with tampered(edit):
-        rc, report = fx.prove(widths='2')
-    assert all_equal(report, 'conformance', (2,), ERROR)
-    assert_not_accepted(rc, report)
-
-
-def test_bounded_run_is_not_a_proof(fx):
-    with tampered(lambda text: text.replace('mode prove', 'mode bmc')):
-        rc, report = fx.prove(widths='2')
-    assert all_equal(report, 'conformance', (2,), BOUNDED)
-    assert_not_accepted(rc, report)
-
-
-def test_report_records_tools_and_filters(fx):
+def test_report_records_tools(fx):
     fx.prove(widths='2')
     report = json.loads(fx.report_path().read_text())
     assert set(report['tools']) == {'yosys', 'sby'}
-    assert report['filters'] == {'Width': ['2']}

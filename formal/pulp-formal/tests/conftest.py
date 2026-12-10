@@ -3,8 +3,9 @@
 # SPDX-License-Identifier: SHL-0.51
 """Shared helpers for the pulp-formal tests.
 
-The tests run Yosys and SymbiYosys on the fixture IP in fixtures/lzc, with the commands
-pulp-formal takes by default: $YOSYS and $SBY, or yosys and sby.
+The tests run Yosys and SymbiYosys on the fixture IPs in fixtures/, with the commands
+pulp-formal takes by default: $YOSYS and $SBY, or yosys and sby. fixtures/lzc has a single
+IP; fixtures/pick has an IP and another one that instantiates it, for composition.
 """
 
 import contextlib
@@ -18,18 +19,20 @@ import yaml
 
 from pulp_formal import cli
 
-FIXTURE = Path(__file__).resolve().parent / 'fixtures' / 'lzc'
+FIXTURES = Path(__file__).resolve().parent / 'fixtures'
 
 
 class FixtureRun:
-    """Runs pulp-formal on a copy of the fixture IP in a temporary directory."""
+    """Runs pulp-formal on a copy of the fixture `name` in a temporary directory, with
+    `dut` as the DUT by default."""
 
-    def __init__(self, tmp_path):
+    def __init__(self, tmp_path, name='lzc', dut='fixture_lzc'):
         self.root = tmp_path / 'ip'
-        shutil.copytree(str(FIXTURE), str(self.root))
+        shutil.copytree(str(FIXTURES / name), str(self.root))
         self.scope = self.root / 'scope.yaml'
         self.flist = self.root / 'sources.f'
         self.builddir = tmp_path / 'build'
+        self.dut = dut
 
     def run(self, *argv):
         out = io.StringIO()
@@ -37,22 +40,26 @@ class FixtureRun:
             rc = cli.main([str(a) for a in argv])
         return rc, out.getvalue()
 
-    def prove(self, widths=None):
-        argv = ['prove', 'fixture_lzc', '--scope', self.scope, '--flist', self.flist,
-                '--builddir', self.builddir]
+    def prove(self, widths=None, spec=None, dut=None):
+        """Run `prove`; `widths`, as in '2,3', restricts the Width parameter of the scope to
+        these values."""
+        if dut:
+            self.dut = dut
         if widths:
-            argv += ['--only', 'Width=' + widths]
+            self.edit_scope(lambda s: s['parameters'].update(
+                Width=[int(w) for w in widths.split(',')]))
+        argv = ['prove', self.dut, '--scope', self.scope, '--flist', self.flist,
+                '--builddir', self.builddir]
+        if spec:
+            argv += ['--spec', spec]
         rc, _ = self.run(*argv)
         return rc, self.report()
 
     def report_path(self):
-        return self.builddir / 'fixture_lzc' / 'report.json'
+        return self.builddir / self.dut / 'report.json'
 
     def report(self):
-        path = self.report_path()
-        if not path.exists():
-            path = self.builddir / 'invalid_scope_report.json'
-        return json.loads(path.read_text())
+        return json.loads(self.report_path().read_text())
 
     def mutate(self, rel, old, new):
         """Make a fixture file faulty, in this run's copy of the fixture."""
@@ -70,6 +77,11 @@ class FixtureRun:
 @pytest.fixture
 def fx(tmp_path):
     return FixtureRun(tmp_path)
+
+
+@pytest.fixture
+def pick(tmp_path):
+    return FixtureRun(tmp_path, 'pick', 'fixture_pick_pair')
 
 
 def status(report, obligation, width, leading):

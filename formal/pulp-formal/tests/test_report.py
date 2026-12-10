@@ -5,28 +5,43 @@
 
 import pytest
 
-from pulp_formal.report import (ERROR, FAILED, MISSING, PARTIAL, PROVEN, UNVERIFIED, VERIFIED,
-                                Report)
+from pulp_formal.report import (ERROR, FAILED, MISSING, PARTIAL, PROVEN, RTL_AS_SPEC,
+                                UNVERIFIED, VERIFIED, Report)
 
 
-def report(scope_status, obligations, filters=None):
-    r = Report(filters or {}, {})
+def report(scope_status, obligations, kind=None):
+    r = Report({})
+    if kind:
+        r.scope = {'spec_kind': kind}
     r.add([{'id': 'scope', 'status': scope_status}])
     r.add([{'id': c + ':conformance', 'config': c, 'status': s} for c, s in obligations])
     return r
 
 
-@pytest.mark.parametrize('scope_status, obligations, filters, claim', [
-    (PROVEN, [('a', PROVEN), ('b', PROVEN)], None, VERIFIED),
-    (PROVEN, [('a', PROVEN), ('b', MISSING)], {'W': {'1'}}, PARTIAL),
-    (PROVEN, [('a', PROVEN), ('b', FAILED)], None, PARTIAL),
-    (PROVEN, [('a', FAILED), ('b', MISSING)], None, UNVERIFIED),
-    (ERROR, [('a', MISSING)], None, UNVERIFIED),
+@pytest.mark.parametrize('scope_status, obligations, claim', [
+    (PROVEN, [('a', PROVEN), ('b', PROVEN)], VERIFIED),
+    (PROVEN, [('a', PROVEN), ('b', MISSING)], PARTIAL),
+    (PROVEN, [('a', PROVEN), ('b', FAILED)], PARTIAL),
+    (PROVEN, [('a', FAILED), ('b', MISSING)], UNVERIFIED),
+    (ERROR, [('a', MISSING)], UNVERIFIED),
 ])
-def test_claim(scope_status, obligations, filters, claim):
-    r = report(scope_status, obligations, filters)
+def test_claim(scope_status, obligations, claim):
+    r = report(scope_status, obligations)
     assert r.claim == claim
     assert bool(r.blockers) == (claim != VERIFIED)
+
+
+@pytest.mark.parametrize('scope_status, obligations, claim', [
+    (PROVEN, [('a', PROVEN), ('b', PROVEN)], RTL_AS_SPEC),
+    # Never PARTIALLY_VERIFIED: nothing was verified.
+    (PROVEN, [('a', PROVEN), ('b', MISSING)], UNVERIFIED),
+    (PROVEN, [('a', PROVEN), ('b', FAILED)], UNVERIFIED),
+    (ERROR, [('a', MISSING)], UNVERIFIED),
+])
+def test_rtl_as_spec_is_never_verified(scope_status, obligations, claim):
+    r = report(scope_status, obligations, kind='rtl')
+    assert r.claim == claim
+    assert bool(r.blockers) == (claim != RTL_AS_SPEC)
 
 
 def test_proven_configurations():

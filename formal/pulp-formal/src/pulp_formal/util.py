@@ -1,9 +1,12 @@
 # Copyright 2026 ETH Zurich and University of Bologna.
 # Solderpad Hardware License, Version 0.51, see LICENSE for details.
 # SPDX-License-Identifier: SHL-0.51
-"""Subprocess helpers."""
+"""Subprocess helpers, and HDL source files."""
 
 import subprocess
+
+# Files that hold HDL sources.
+HDL_SUFFIXES = ('.sv', '.svh', '.v', '.vh')
 
 
 def run_cmd(cmd, cwd, timeout, env=None):
