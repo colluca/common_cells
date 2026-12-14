@@ -32,19 +32,17 @@ part of `make all`:
 
 ### Spec-based verification with pulp-formal
 Some combinational IPs have a single canonical specification, and are checked by
-[pulp-formal](pulp-formal/README.md). They are listed in `SPEC_IPS` in the `Makefile`: `cc_lzc`,
-`cc_heaviside`, `cc_boxcar`, `cc_onehot`, `cc_popcount`, `cc_binary_to_gray`,
-`cc_gray_to_binary`, `cc_ecc_encode`, `cc_stream_join`, `cc_stream_join_dynamic` and
-`cc_stream_filter`. Each `cc_<ip>` has a directory with these files:
+[pulp-formal](pulp-formal/README.md). They are listed in `SPEC_IPS` in the `Makefile`.
+Each `cc_<ip>` has a directory with these files:
 
 | File | Role |
 |---|---|
-| `cc_<ip>/cc_<ip>_spec.sv` | Canonical spec: a simple model with the same ports as `cc_<ip>`, or assertions on its inputs and outputs (`cc_gray_to_binary`). Its assumptions, if any, restrict the inputs it is specified for; see the [pulp-formal README](pulp-formal/README.md). Absent if the RTL is its own spec |
+| `cc_<ip>/cc_<ip>_spec.sv` | Canonical spec: a simple model with the same ports as `cc_<ip>`, or assertions on its inputs and outputs. Its assumptions, if any, restrict the inputs it is specified for; see the [pulp-formal README](pulp-formal/README.md). Absent if the RTL is its own spec |
 | `cc_<ip>/scope.yaml` | What is checked: the kind of spec and the parameter values to prove |
 
-The RTL of `cc_stream_join` and of `cc_stream_filter` is its own spec (`spec_kind: rtl` in
-their scopes), as a separate spec would only restate it. pulp-formal only checks that the
-RTL is a valid spec, and never reports it as verified.
+Where a separate spec would only restate the RTL, the RTL is its own spec (`spec_kind: rtl`
+in the scope). pulp-formal then only checks that the RTL is a valid spec, and never reports
+it as verified. Its domain, if any, is stated in the RTL with `` `ASSUME_I ``.
 
 `make cc_<ip>.check` (e.g. `make cc_lzc.check`) runs pulp-formal on `cc_<ip>`
 and writes `build/cc_<ip>/report.json`, and `make spec_checks` runs them all. Each

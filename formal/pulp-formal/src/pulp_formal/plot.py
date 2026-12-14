@@ -18,8 +18,8 @@ KIND_COLORS = dict(zip(OBLIGATIONS, COLORS), **{UNKNOWN_KIND: REST})
 
 def plot(metrics, path):
     """Write the charts of `metrics` (see `status.metrics`) to `path`, in the format of its
-    extension: two pies, of the verified IPs and of the IPs covered by formal by kind of spec,
-    and below them the size of each separate spec relative to its RTL, if any."""
+    extension: two pies, of the IPs covered by formal, i.e. with a spec, and of these IPs by
+    kind of spec, and below them the size of each separate spec relative to its RTL, if any."""
     import matplotlib
     matplotlib.use('Agg')
     import matplotlib.pyplot as plt
@@ -28,13 +28,12 @@ def plot(metrics, path):
     bars = 0.6 + 0.4 * len(sizes) if sizes else 0
     fig = plt.figure(figsize=(10, 5 + bars))
     grid = fig.add_gridspec(2 if sizes else 1, 2, height_ratios=[5, bars] if sizes else [5])
-    verified, kinds = fig.add_subplot(grid[0, 0]), fig.add_subplot(grid[0, 1])
-    total, done = metrics['ips'], metrics['verified']
-    _pie(verified, [('verified', done, COLORS[0]), ('not verified', total - done, REST)],
-         'Verified IPs: {} of {}'.format(done, total))
-    covered = sum(metrics['kinds'].values())
+    coverage, kinds = fig.add_subplot(grid[0, 0]), fig.add_subplot(grid[0, 1])
+    total, covered = metrics['ips'], sum(metrics['kinds'].values())
+    _pie(coverage, [('covered', covered, COLORS[0]), ('not covered', total - covered, REST)],
+         'IPs covered by formal: {} of {}'.format(covered, total))
     _pie(kinds, [(kind, n, KIND_COLORS[kind]) for kind, n in metrics['kinds'].items()],
-         'IPs covered by formal: {}'.format(covered))
+         'Covered IPs by kind of spec')
     if sizes:
         _sizes(fig.add_subplot(grid[1, :]), sizes)
     fig.tight_layout()

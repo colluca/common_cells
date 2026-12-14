@@ -28,8 +28,7 @@ def _compare(a_to_b, sat):
             ['setundef -undriven -anyseq pf_a',
              'setundef -undriven -anyseq pf_b',
              'miter -equiv -flatten -make_outputs pf_a pf_b pf_det',
-             'hierarchy -top pf_det',
-             'chformal -lower',
+             'hierarchy -top pf_det'] + yosys.LOWER_PROPERTIES + [
              # $anyseq cells are free variables of a time step, hence -seq 1.
              sat + ' pf_det'])
 
@@ -58,12 +57,11 @@ def render_checks(job, spec_il, outputs):
         # Any input in the domain.
         'design -load domain',
         'setundef -undriven -anyseq',
-        'chformal -lower',
+    ] + yosys.LOWER_PROPERTIES + [
         'tee -o domain.log sat -seq 1 -set-assumes pf_a',
     ]
     if outputs:
-        lines += ['design -load domain',
-                  'chformal -lower',
+        lines += ['design -load domain'] + yosys.LOWER_PROPERTIES + [
                   # The union of the outputs, its forward cone, and the assumptions in it.
                   'tee -o domain_cone.log select -count {} %co* t:$assume %i'.format(' '.join(
                       ['w:' + outputs[0]] + ['w:{} %u'.format(o) for o in outputs[1:]]))]
@@ -121,8 +119,9 @@ def _interface(dut, spec, kind, ev):
 
 def _fragment(dut, spec, ev):
     """Neither design has state, so a one-step proof covers every input. Their only formal
-    cells are assertions and assumptions checked in every state, and messages: no cover
-    statements, no clocked or initial properties, no free or constrained values."""
+    cells are assertions and assumptions, and messages: no cover statements, no clocked
+    properties, no free or constrained values. An initial property has a constant condition,
+    so checking it in the single step checks it."""
     problems = []
     for who, netlist in (('DUT', dut), ('spec', spec)):
         state = yosys.state_cells(netlist.cells)
@@ -135,8 +134,8 @@ def _fragment(dut, spec, ev):
         flavors = sorted({p.flavor for p in netlist.properties} - set(yosys.PROPERTY_FLAVORS))
         if flavors:
             problems.append('{} has properties of flavor {}'.format(who, flavors))
-        if any(p.triggered for p in netlist.properties):
-            problems.append('{} has clocked or initial properties'.format(who))
+        if any(p.clocked for p in netlist.properties):
+            problems.append('{} has clocked properties'.format(who))
     if problems:
         return {'status': UNSUPPORTED, 'evidence': ev,
                 'detail': '; '.join(problems) + ' (only stateless combinational designs, '

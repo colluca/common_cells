@@ -34,8 +34,9 @@ FORMAL_FLIST := $(FORMAL_BUILDDIR)/formal.flist
 
 # IPs checked by pulp-formal.
 SPEC_IPS    := cc_lzc cc_heaviside cc_boxcar cc_onehot cc_popcount cc_binary_to_gray \
-	       cc_gray_to_binary cc_ecc_encode cc_stream_join cc_stream_join_dynamic \
-	       cc_stream_filter
+	       cc_gray_to_binary cc_ecc_encode cc_ecc_decode cc_onehot_to_bin cc_stream_join \
+	       cc_stream_join_dynamic cc_stream_filter cc_stream_demux cc_stream_mux cc_read \
+	       cc_sub_per_hash
 SPEC_CHECKS := $(addsuffix .check,$(SPEC_IPS))
 
 all: fifo.check counter.check fall_through_register.check \
@@ -44,10 +45,12 @@ all: fifo.check counter.check fall_through_register.check \
 $(FORMAL_BUILDDIR):
 	mkdir -p $@
 
+# The checks read the assertion macros, which `SYNTHESIS` hides from them, so
+# ASSERTS_OVERRIDE_ON is defined.
 $(FORMAL_FLIST): ../Bender.yml ../Bender.lock cc_cdc_reset_ctrlr_half_properties.sv \
 		cc_cdc_reset_ctrlr_properties.sv | $(FORMAL_BUILDDIR)
 	cd .. && $(BENDER) checkout
-	cd .. && $(BENDER) script flist-plus -t formal > formal/$@
+	cd .. && $(BENDER) script flist-plus -t formal -D ASSERTS_OVERRIDE_ON > formal/$@
 
 fifo.check: fifo.sby ../src/cc_fifo.sv cc_fifo_properties.sv
 	$(SBY) -f $<

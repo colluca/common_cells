@@ -140,8 +140,7 @@ endmodule
 
 @pytest.mark.parametrize('text, problem', [
     ("  always_comb cover (in_i == '0);", 'flavor'),
-    ('  assert property (@(posedge in_i[0]) in_i[0]);', 'clocked or initial'),
-    ('  initial assert (Width > 0);', 'clocked or initial'),
+    ('  assert property (@(posedge in_i[0]) in_i[0]);', 'clocked'),
 ])
 def test_unsupported_property_is_rejected(fx, text, problem):
     add(fx, SPEC, text)
@@ -151,6 +150,36 @@ def test_unsupported_property_is_rejected(fx, text, problem):
     assert all_equal(report, 'conformance', (2,), MISSING)
     assert_not_accepted(rc, report)
 
+
+
+# Initial properties are parameter checks ------------------------------------------------
+# The frontend refuses an initial property that reads a signal, so its condition is a
+# constant, which the single step checks like any other property.
+
+@pytest.mark.parametrize('path', [SPEC, DUT])
+def test_initial_property_that_holds_is_accepted(fx, path):
+    add(fx, path, '  initial width_ok: assert (Width > 0);')
+    rc, report = fx.prove(widths='2')
+    assert all_equal(report, 'fragment', (2,), PROVEN)
+    assert rc == 0
+    assert report['claim'] == VERIFIED
+
+
+def test_initial_property_that_fails_fails_its_obligation(fx):
+    # A parameter check of the DUT is a property inside it, which composition proves.
+    add(fx, DUT, '  initial width_ok: assert (Width > 2);')
+    rc, report = fx.prove(widths='2,3')
+    assert all_equal(report, 'fragment', (2, 3), PROVEN)
+    assert all_equal(report, 'composition', (2,), FAILED)
+    assert all_equal(report, 'composition', (3,), PROVEN)
+    assert_not_accepted(rc, report)
+
+
+def test_initial_property_reading_a_signal_is_an_error(fx):
+    add(fx, SPEC, '  initial assert (in_i[0]);')
+    rc, report = fx.prove(widths='2')
+    assert all_equal(report, 'fragment', (2,), ERROR)
+    assert_not_accepted(rc, report)
 
 def test_property_the_frontend_cannot_read_is_an_error(fx):
     # Temporal operators are not supported by the frontend, which refuses them.

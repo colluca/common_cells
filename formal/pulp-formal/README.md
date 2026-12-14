@@ -53,10 +53,12 @@ so the assumptions of its top module are its domain.
 
 **Properties.** Specs state immediate assertions and assumptions, e.g. in an `always_comb`
 block, which are checked in every state. Concurrent ones need a clock, which a combinational
-IP does not have. A spec may not state cover statements, or properties with a clock or in an
-`initial` block. The frontend refuses temporal operators (`|->`, `##`, `$past`, ...).
-Sources are read with `SYNTHESIS` defined, so properties that it hides, e.g. those of
-assertion macros, are not read: specs state plain `assert` and `assume` statements. A
+IP does not have. A spec may not state cover statements, or properties with a clock. A
+property in an `initial` block is a parameter check: the frontend refuses one that reads a
+signal, so its condition is a constant, checked like any other property. The frontend
+refuses temporal operators (`|->`, `##`, `$past`, ...), and drops `final` blocks without a
+warning, so their properties are never checked. The frontend defines `SYNTHESIS`, so
+properties that it hides, e.g. those of assertion macros, are not read. A
 property in a loop has no label, as the frontend fails on a label that the loop repeats.
 
 **Choosing a spec.** A separate spec is worth having when it is a useful abstraction of the
@@ -165,7 +167,7 @@ For every configuration, `prove` establishes:
 | Obligation | Meaning |
 |---|---|
 | `interface` | The spec has the ports its kind requires (name, direction, width): those of the DUT, or for a property spec those of the DUT as inputs, so no output goes unchecked |
-| `fragment` | Neither design has state, so a single proof step covers every input. Their only formal statements are immediate assertions and assumptions |
+| `fragment` | Neither design has state, so a single proof step covers every input. Their only formal statements are assertions and assumptions, immediate or in `initial` blocks, never clocked |
 | `spec.determinism` | The spec is defined on its domain: two copies of the spec, whose undefined and undriven bits are resolved independently, agree on the domain, and within it on every output and property |
 | `spec.domain` | The domain is not empty, and the assumptions of a property spec do not depend on the outputs of the DUT |
 | `spec.uniqueness` | Property specs only: at most one output satisfies the spec for each input in the domain. SymbiYosys proves that any two outputs that both satisfy its assertions, for the same input, are equal |

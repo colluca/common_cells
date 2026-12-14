@@ -25,6 +25,12 @@ FORMAL_CELLS = {
 PROPERTY = '$check'
 # The flavors of $check cell that a spec may state, as the runner gives them a meaning.
 PROPERTY_FLAVORS = ('assert', 'assume')
+# Commands that turn every $check cell into an $assert or $assume cell. An initial property,
+# e.g. a parameter check in an `initial` block, is triggered at initialization, and
+# `chformal -lower` refuses a triggered property until `async2sync` has made its trigger
+# part of the first step. The frontend refuses an initial property that reads a signal, so
+# its condition is a constant. In a design without state, `async2sync` changes nothing else.
+LOWER_PROPERTIES = ['async2sync', 'chformal -lower']
 
 # Verdicts printed by `sat -prove`, and by `sat` when it looks for any model.
 SAT_SUCCESS = 'SAT proof finished - no model found: SUCCESS!'
@@ -114,9 +120,9 @@ def formal_cells(cells):
 @dataclasses.dataclass(frozen=True)
 class Property:
     """A $check cell: an assertion, assumption or cover statement."""
-    flavor: str      # assert, assume or cover
-    triggered: bool  # sampled on a clock or at initialization, not checked in every state
-    own: bool        # stated by the top module itself, not by an instance inside it
+    flavor: str    # assert, assume or cover
+    clocked: bool  # sampled on a clock, not checked in every state
+    own: bool      # stated by the top module itself, not by an instance inside it
 
 
 @dataclasses.dataclass
@@ -144,8 +150,10 @@ def read_netlist(json_path, top):
             netlist.cells.append(cell['type'])
             if cell['type'] == PROPERTY:
                 params = cell['parameters']
-                netlist.properties.append(Property(
-                    params.get('FLAVOR'), _int(params.get('TRG_ENABLE', 0)) != 0, own))
+                # Triggered with no trigger signal: an initial property, not a clocked one.
+                clocked = (_int(params.get('TRG_ENABLE', 0)) != 0 and
+                           _int(params.get('TRG_WIDTH', 0)) > 0)
+                netlist.properties.append(Property(params.get('FLAVOR'), clocked, own))
 
     walk(top, True)
     return netlist

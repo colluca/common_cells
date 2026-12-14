@@ -28,6 +28,8 @@ import dataclasses
 import re
 from pathlib import Path
 
+from . import yosys
+
 _IDENT = re.compile(r'^[A-Za-z_][A-Za-z0-9_]*$')
 
 
@@ -84,11 +86,11 @@ def _spec(job, design, extra=()):
 
 def _with_dut(top):
     """Add the stashed DUT, and read the generated top module `top`. Its immediate assertion,
-    if any, is read as a $check cell, which `chformal -lower` turns into an $assert cell, as
+    if any, is read as a $check cell, which LOWER_PROPERTIES turns into an $assert cell, as
     it does with every property of the model."""
     return ['design -copy-from pf_dut_design -as pf_dut pf_dut',
             'read_verilog -formal {}'.format(top),
-            'hierarchy -top pf_top', 'proc', 'flatten', 'chformal -lower']
+            'hierarchy -top pf_top', 'proc', 'flatten'] + yosys.LOWER_PROPERTIES
 
 
 # Models ---------------------------------------------------------------------------------
@@ -101,8 +103,7 @@ def executable_conformance(job, design):
             'design -copy-from pf_dut_design -as pf_dut pf_dut',
             # Compares every output port; fails if the port lists differ.
             'miter -equiv -flatten -make_assert pf_spec pf_dut pf_miter',
-            'hierarchy -top pf_miter',
-            'chformal -lower'],
+            'hierarchy -top pf_miter'] + yosys.LOWER_PROPERTIES,
         [], [design.dut_il, design.spec_il],
         'DUT equals spec on all outputs for all inputs in the domain',
         'counterexample found')
@@ -130,7 +131,7 @@ def uniqueness(job, design):
         'uniqueness',
         _spec(job, design, ['chformal -assert -assert2assume']) + [
             'read_verilog -formal pf_uniqueness.v',
-            'hierarchy -top pf_top', 'proc', 'flatten', 'chformal -lower'],
+            'hierarchy -top pf_top', 'proc', 'flatten'] + yosys.LOWER_PROPERTIES,
         [('pf_uniqueness.v', uniqueness_top(design.ports))], [design.spec_il],
         'at most one output satisfies the spec for every input in the domain',
         'counterexample found: two different outputs satisfy the spec for the same input')
@@ -148,7 +149,7 @@ def composition(job, design):
     dut = _load(design.dut_il, job.scope['dut'], 'pf_dut')
     if kind == 'rtl':
         script = (dut + _inner_assumptions_to_assertions('pf_dut') + _flatten('pf_dut') +
-                  ['setundef -undriven -anyseq pf_dut', 'chformal -lower'])
+                  ['setundef -undriven -anyseq pf_dut'] + yosys.LOWER_PROPERTIES)
         return Model('composition', script, [], [design.dut_il], proven, failed)
     # The DUT is not its own spec: all of its assumptions become assertions. The spec only
     # brings its domain.
