@@ -16,10 +16,11 @@ import json
 import re
 from pathlib import Path
 
-from . import bind
+from . import slang
 from .gate import OBLIGATIONS
 from .report import (ERROR, FAILED, MISSING, PARTIAL, PROVEN, RTL_AS_SPEC, TIMEOUT, UNKNOWN,
                      UNSUPPORTED, UNVERIFIED, VERIFIED)
+from .scope import ScopeError, parse_scope
 
 # Files of the sources that hold no IP.
 NOT_IPS = ('_pkg', '_intf')
@@ -37,7 +38,7 @@ COLUMNS = OBLIGATIONS['properties']
 SEVERITY = (FAILED, ERROR, TIMEOUT, UNKNOWN, UNSUPPORTED, MISSING)
 # A cell of an obligation that does not apply.
 NONE = '-'
-# The kind of spec of an IP that has a spec but no report, or an invalid scope.
+# The kind of spec of an IP whose scope cannot be read.
 UNKNOWN_KIND = 'unknown'
 
 
@@ -67,6 +68,14 @@ def spec_sizes(manifest, reports, sources):
     return sizes
 
 
+def spec_kind(path):
+    """The kind of spec of the scope file `path`, or None if it cannot be read."""
+    try:
+        return parse_scope(Path(path).read_text())['spec_kind']
+    except (OSError, ScopeError):
+        return None
+
+
 def read_report(builddir, dut):
     """The report that `prove` wrote for `dut` in `builddir`, or None if there is none that
     can be read."""
@@ -87,17 +96,17 @@ def cell(obligations):
     return '{} {}/{}'.format(worst, statuses.count(worst), len(statuses))
 
 
-def row(ip, has_spec, report):
-    """The row of `ip`: its name, state, spec kind and the cell of every column."""
+def row(ip, has_spec, kind, report):
+    """The row of `ip`: its name, state, spec kind and the cell of every column. `kind` is
+    that of its scope, None if unknown."""
     if not has_spec:
         return [ip, NO_SPEC, NONE] + [NONE] * len(COLUMNS)
     if report is None:
-        return [ip, NO_REPORT, NONE] + [NONE] * len(COLUMNS)
+        return [ip, NO_REPORT, kind or NONE] + [NONE] * len(COLUMNS)
     state = STATES.get(report['claim'], report['claim'])
-    # Without a spec, the scope was invalid and no obligation was run.
-    if 'spec' not in report:
-        return [ip, state, NONE] + [NONE] * len(COLUMNS)
-    kind = report['spec']['kind']
+    # Without a spec in the report, its scope was invalid and no obligation was run.
+    if 'spec' not in report or kind is None:
+        return [ip, state, kind or NONE] + [NONE] * len(COLUMNS)
     return [ip, state, kind] + [
         cell([o for o in report['obligations'] if o.get('obligation') == ob])
         if ob in OBLIGATIONS[kind] else NONE for ob in COLUMNS]
@@ -108,8 +117,10 @@ def status(manifest, flist, builddir):
     `manifest` holds the entries of the manifest."""
     duts = [e['dut'] for e in manifest]
     reports = {dut: read_report(builddir, dut) for dut in duts}
-    sources = {path.stem: path for path in bind.sources(flist)}
-    rows = [row(ip, ip in reports, reports.get(ip)) for ip in ips(sources, duts)]
+    kinds = {e['dut']: spec_kind(e['scope']) for e in manifest}
+    sources = {path.stem: path for path in slang.sources(flist)}
+    rows = [row(ip, ip in reports, kinds.get(ip), reports.get(ip))
+            for ip in ips(sources, duts)]
     sizes = spec_sizes(manifest, reports, sources)
     return render(sorted(rows, key=order), reports, sizes), metrics(rows, sizes)
 
@@ -117,7 +128,7 @@ def status(manifest, flist, builddir):
 def metrics(rows, sizes):
     """The global metrics of the rows: the number of IPs, of verified IPs, and of IPs with a
     spec by kind, in gate order, and the `sizes` of the specs (see `spec_sizes`). An IP whose
-    kind is unknown (no report, or an invalid scope) is counted as UNKNOWN_KIND."""
+    kind is unknown (its scope cannot be read) is counted as UNKNOWN_KIND."""
     kinds = {}
     for r in rows:
         if r[1] != NO_SPEC:
@@ -132,7 +143,7 @@ def metrics(rows, sizes):
 
 def order(row):
     """The sort key of a row: by kind of spec, in gate order, then by IP. An IP with a spec
-    of unknown kind (no report, or an invalid scope) comes after these, and one without a
+    of unknown kind (its scope cannot be read) comes after these, and one without a
     spec last."""
     kinds = list(OBLIGATIONS)
     if row[1] == NO_SPEC:

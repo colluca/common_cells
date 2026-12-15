@@ -1,14 +1,28 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "title": "pulp-formal scope",
-  "description": "What pulp-formal proves for one IP: the parameter values, and the settings of the proof method. The DUT, the spec and their sources are given on the command line. Omitted fields take their default, which is the strictest setting wherever settings differ in strictness. Checks that a schema cannot express (ranges are not empty, ...) are done by pulp-formal when it loads the scope.",
+  "description": "What pulp-formal proves for one IP: the parameter values, and the settings of the proof method. The DUT, the spec and their sources are given on the command line. A sequential scope may give clock and reset, which default to the common_cells convention; a combinational one may give neither. Omitted fields take their default, which is the strictest setting wherever settings differ in strictness. Checks that a schema cannot express (ranges are not empty, ...) are done by pulp-formal when it loads the scope.",
   "type": "object",
   "additionalProperties": false,
   "properties": {
     "fragment": {
-      "const": "combinational",
+      "enum": ["combinational", "sequential"],
       "default": "combinational",
-      "description": "Class of designs the proof method applies to. Only combinational is supported."
+      "description": "Class of designs the proof method applies to. combinational: neither the DUT nor the spec has state, and every output is checked for every input in the domain. sequential: the DUT and the spec have one clock and one reset, given by clock and reset; every register starts with an arbitrary value, reset is asserted in cycle 0 and free from cycle 1, and every output is checked in every cycle. Sequential IPs need the jasper backend."
+    },
+    "clock": {
+      "$ref": "#/definitions/identifier",
+      "description": "Sequential only: the clock input of the DUT and of the spec. Registers change on its rising edge. Default: clk_i."
+    },
+    "reset": {
+      "description": "Sequential only: the reset input of the DUT and of the spec, asserted in cycle 0 of every trace and free afterwards. Default: {port: rst_ni, active: low}.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["port", "active"],
+      "properties": {
+        "port": {"$ref": "#/definitions/identifier"},
+        "active": {"enum": ["low", "high"], "description": "The level at which reset is asserted."}
+      }
     },
     "spec_kind": {
       "enum": ["executable", "properties", "rtl"],
@@ -23,6 +37,14 @@
       "additionalProperties": {"$ref": "#/definitions/parameter"}
     }
   },
+  "if": {"properties": {"fragment": {"const": "sequential"}}, "required": ["fragment"]},
+  "then": {
+    "properties": {
+      "clock": {"default": "clk_i"},
+      "reset": {"default": {"port": "rst_ni", "active": "low"}}
+    }
+  },
+  "else": {"properties": {"clock": false, "reset": false}},
   "definitions": {
     "identifier": {
       "type": "string",

@@ -12,9 +12,16 @@ import concurrent.futures
 import dataclasses
 from pathlib import Path
 
-from . import bind, checks, elaboration, harness, proofs
+from . import backend as backends
+from . import bind, frontend, models, slang
 from .report import ERROR, MISSING, PROVEN
 from .scope import config_dirname, config_id, configurations
+
+# The obligations decided on the design alone, then by the backend: the checks of the spec,
+# and the proofs, which run only once every check is proven.
+SPEC_CHECKS = ('spec.domain_determinism', 'spec.determinism', 'spec.domain')
+CHECK_OBLIGATIONS = ('interface', 'fragment') + SPEC_CHECKS
+PROOF_OBLIGATIONS = ('conformance', 'spec.uniqueness', 'composition')
 
 # The obligations of a configuration, by kind of spec. A property spec must also be complete:
 # it allows at most one output (uniqueness) and at least one output (totality) per input in
@@ -22,10 +29,10 @@ from .scope import config_dirname, config_id, configurations
 # be proven against, and is only checked to be a valid spec. Every DUT must respect the
 # domains of the instances inside it (composition).
 OBLIGATIONS = {
-    'executable': checks.CHECK_OBLIGATIONS + ('conformance', 'composition'),
-    'properties': checks.CHECK_OBLIGATIONS + ('spec.uniqueness', 'spec.totality',
-                                              'conformance', 'composition'),
-    'rtl': ('fragment', 'spec.determinism', 'spec.domain', 'composition'),
+    'executable': CHECK_OBLIGATIONS + ('conformance', 'composition'),
+    'properties': CHECK_OBLIGATIONS + ('spec.uniqueness', 'spec.totality',
+                                       'conformance', 'composition'),
+    'rtl': ('fragment',) + SPEC_CHECKS + ('composition',),
 }
 
 
@@ -35,59 +42,77 @@ class Job:
     scope: dict
     cfg: dict
     workdir: Path
-    yosys: list    # command, split into arguments
+    yosys: list    # command, split into arguments; runs the slang frontend for every backend
     sby: list      # command, split into arguments
     timeout: int   # per tool run, in seconds
+    backend: str = backends.DEFAULT
+    jasper: list = dataclasses.field(default_factory=lambda: ['jg'])  # command, split
+
+
+def _not_run(why):
+    return {'status': MISSING, 'evidence': None, 'detail': 'not run: {}'.format(why)}
 
 
 def run_job(job):
-    """All obligations of one configuration. The proofs run only on a sound setup."""
+    """All obligations of one configuration. The proofs count only on a sound setup."""
     job.workdir.mkdir(parents=True, exist_ok=True)
     kind = job.scope['spec_kind']
-    checked = [ob for ob in checks.CHECK_OBLIGATIONS if ob in OBLIGATIONS[kind]]
+    wanted = OBLIGATIONS[kind]
+    checked = [ob for ob in CHECK_OBLIGATIONS if ob in wanted]
     try:
-        bindings = bind.bindings(job, elaboration.submodules(job))
-        design = elaboration.netlists(job, [bind.write(job, bindings)])
-    except (elaboration.ElaborationError, bind.BindError) as e:
+        bindings = bind.bindings(job, frontend.submodules(job))
+        design = frontend.elaborate(job, bind.write(job, bindings))
+    except (frontend.ElaborationError, bind.BindError, slang.FileListError) as e:
         res = {ob: {'status': getattr(e, 'status', ERROR), 'evidence': None,
                     'detail': 'elaboration failed: {}'.format(e)} for ob in checked}
     else:
-        res = checks.run_checks(job, design, checked)
+        res = {}
+        if 'interface' in wanted:
+            res['interface'] = frontend.interface(design.dut, design.spec, kind,
+                                                  design.evidence)
+        if 'fragment' in wanted:
+            res['fragment'] = frontend.fragment(job, design)
+        spec_checks = [ob for ob in SPEC_CHECKS if ob in wanted]
+        # The spec is checked, and the proofs run, only in a supported fragment.
+        if 'fragment' in res and res['fragment']['status'] != PROVEN:
+            res.update({ob: _not_run('fragment not proven') for ob in spec_checks})
+        else:
+            sound = all(r['status'] == PROVEN for r in res.values())
+            proofs = [ob for ob in PROOF_OBLIGATIONS if ob in wanted and sound]
+            if 'composition' in proofs and not frontend.inner_properties(job, design):
+                proofs.remove('composition')
+                res['composition'] = {'status': PROVEN, 'evidence': None,
+                                      'detail': 'nothing to prove: no property inside the DUT'}
+            res.update(_prove(job, design, spec_checks, proofs))
     blocking = [ob for ob in checked if res[ob]['status'] != PROVEN]
     if blocking:
-        for ob in OBLIGATIONS[kind]:
-            res.setdefault(ob, {'status': MISSING, 'evidence': None,
-                                'detail': 'not run: {} not proven'.format(', '.join(blocking))})
+        for ob in wanted:
+            if ob not in checked:
+                res[ob] = _not_run('{} not proven'.format(', '.join(blocking)))
         return res
-    if kind == 'executable':
-        res['conformance'] = prove(job, harness.executable_conformance, design)
-    elif kind == 'properties':
-        res['conformance'] = prove(job, harness.property_conformance, design)
-        res['spec.uniqueness'] = prove(job, harness.uniqueness, design)
+    if 'spec.totality' in wanted:
         res['spec.totality'] = totality(res['conformance'])
-    res['composition'] = composition(job, design, bindings)
+    if 'composition' in wanted:
+        res['composition']['detail'] += '; specs bound: {}'.format(
+            ', '.join(map(str, bindings)) or 'none, as no submodule of the DUT has a spec')
     return res
 
 
-def prove(job, build, *args):
-    """Build the model of a proof with `build(job, *args)`, then run the proof."""
-    try:
-        model = build(job, *args)
-    except harness.HarnessError as e:
-        return {'status': ERROR, 'evidence': None, 'detail': 'no model: {}'.format(e)}
-    return proofs.run(job, model)
-
-
-def composition(job, design, bindings):
-    """The properties inside the DUT hold on its domain. Without any, there is nothing to
-    prove."""
-    specs = '; specs bound: {}'.format(
-        ', '.join(map(str, bindings)) or 'none, as no submodule of the DUT has a spec')
-    if not harness.inner_properties(job, design):
-        return {'status': PROVEN, 'evidence': None,
-                'detail': 'nothing to prove: no property inside the DUT' + specs}
-    res = prove(job, harness.composition, design)
-    res['detail'] += specs
+def _prove(job, design, checks, proofs):
+    """{obligation: result} of the obligations `checks` and `proofs`, from the results of
+    their models on the backend of `job`."""
+    res, built = {}, {}
+    for ob in checks + proofs:
+        try:
+            built[ob] = models.build(job, design, models.OBLIGATIONS[ob])
+        except models.ModelError as e:
+            res[ob] = {'status': ERROR, 'evidence': None, 'detail': 'no model: {}'.format(e)}
+    results = backends.get(job.backend).prove(
+        job, design, [built[ob] for ob in checks if ob in built],
+        [built[ob] for ob in proofs if ob in built])
+    res.update({ob: results.get(m.name, {'status': ERROR, 'evidence': None,
+                                         'detail': 'model {} has no result'.format(m.name)})
+                for ob, m in built.items()})
     return res
 
 
@@ -108,7 +133,8 @@ def run_obligations(scope, builddir, tools, jobs):
     """Run every configuration; returns one entry per obligation the scope requires."""
     configs = list(configurations(scope))
     todo = [Job(scope, cfg, builddir / config_dirname(cfg), tools['yosys'], tools['sby'],
-                tools['timeout'])
+                tools['timeout'], tools.get('backend', backends.DEFAULT),
+                tools.get('jasper', ['jg']))
             for cfg in configs]
     with concurrent.futures.ThreadPoolExecutor(max_workers=jobs) as pool:
         results = list(pool.map(run_job, todo))

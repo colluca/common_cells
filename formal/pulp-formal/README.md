@@ -12,7 +12,19 @@ counts as a proof.
 
 - [Yosys](https://github.com/YosysHQ/yosys) with the
   [yosys-slang](https://github.com/povik/yosys-slang) plugin, and
-  [SymbiYosys](https://github.com/YosysHQ/sby).
+  [SymbiYosys](https://github.com/YosysHQ/sby), for the `yosys` backend. Every backend
+  reads the design with the slang frontend, which runs in Yosys.
+- Cadence Jasper, for the `jasper` backend, which also checks sequential IPs.
+
+## Backends
+
+The obligations, statuses and claim are the same for every backend. So is the design: the
+slang frontend reads it, and decides `interface` and `fragment` on it. A backend proves the
+other obligations.
+
+- `yosys` (the default): Yosys with the slang frontend, and SymbiYosys. Combinational IPs
+  only: `prove` skips the others.
+- `jasper`: Cadence Jasper, for combinational and sequential IPs, with full SVA support.
 
 ## Describing an IP
 
@@ -51,15 +63,10 @@ an instance inside the spec, in the RTL of the DUT or of an instance inside it, 
 of such an instance. No internal domain is ever assumed. An RTL-as-spec DUT is its own spec,
 so the assumptions of its top module are its domain.
 
-**Properties.** Specs state immediate assertions and assumptions, e.g. in an `always_comb`
-block, which are checked in every state. Concurrent ones need a clock, which a combinational
-IP does not have. A spec may not state cover statements, or properties with a clock. A
-property in an `initial` block is a parameter check: the frontend refuses one that reads a
-signal, so its condition is a constant, checked like any other property. The frontend
-refuses temporal operators (`|->`, `##`, `$past`, ...), and drops `final` blocks without a
-warning, so their properties are never checked. The frontend defines `SYNTHESIS`, so
-properties that it hides, e.g. those of assertion macros, are not read. A
-property in a loop has no label, as the frontend fails on a label that the loop repeats.
+**Properties.** Specs state assertions and assumptions: immediate ones, e.g. in an
+`always_comb` block, and, for sequential IPs, also concurrent ones. A spec may not state
+cover statements. Both backends define
+`SYNTHESIS`, so properties that it hides, e.g. those of assertion macros, are not read.
 
 **Choosing a spec.** A separate spec is worth having when it is a useful abstraction of the
 DUT, simpler than the RTL or different from it, e.g. a loop where the RTL is a tree, or a
@@ -93,6 +100,15 @@ parameters:  # an inclusive range, or a list
   Mode: [A, B]
 ```
 
+A sequential IP also has a clock and a reset (see [Supported fragment](#supported-fragment)).
+They default to those of common_cells:
+
+```yaml
+fragment: sequential  # optional: combinational (the default) or sequential
+clock: clk_i
+reset: {port: rst_ni, active: low}
+```
+
 Every combination of parameter values is one configuration. Unknown keys are an
 error, so no part of the scope is silently ignored.
 
@@ -120,13 +136,19 @@ is its own spec module, so `--spec` cannot name another.
 
 ```sh
 pulp-formal prove <dut> --scope <scope.yaml> --flist <file list> [--spec <module>]
+            [--backend yosys|jasper] [--builddir build] [--jobs N]
+pulp-formal prove --manifest <manifest.yaml> --flist <file list> [--backend yosys|jasper]
             [--builddir build] [--jobs N]
-pulp-formal prove --manifest <manifest.yaml> --flist <file list> [--builddir build] [--jobs N]
 ```
 
 `<dut>` is the DUT module, and also names the build directory. The spec module is
-`--spec`, by default `<dut>_spec`. The Yosys and SymbiYosys commands come from
-`--yosys` and `--sby`, or the `YOSYS` and `SBY` environment variables.
+`--spec`, by default `<dut>_spec`. `--backend` chooses the [backend](#backends): `yosys`
+or `jasper`, by default the `PULP_FORMAL_BACKEND` environment variable, or `yosys`. The
+Yosys, SymbiYosys and Jasper commands come from `--yosys`, `--sby` and `--jasper`, or the
+`YOSYS`, `SBY` and `JASPER` environment variables.
+
+An IP whose `fragment` the backend does not check is skipped: `prove` says so, writes no
+report, leaving that of another backend in place, and does not fail.
 
 **Several IPs.** `--manifest <manifest.yaml>`, in place of `<dut>`, `--scope` and `--spec`,
 runs `prove` or `review` on every IP that the manifest lists, in its order:
@@ -167,27 +189,26 @@ For every configuration, `prove` establishes:
 | Obligation | Meaning |
 |---|---|
 | `interface` | The spec has the ports its kind requires (name, direction, width): those of the DUT, or for a property spec those of the DUT as inputs, so no output goes unchecked |
-| `fragment` | Neither design has state, so a single proof step covers every input. Their only formal statements are assertions and assumptions, immediate or in `initial` blocks, never clocked |
-| `spec.determinism` | The spec is defined on its domain: two copies of the spec, whose undefined and undriven bits are resolved independently, agree on the domain, and within it on every output and property |
-| `spec.domain` | The domain is not empty, and the assumptions of a property spec do not depend on the outputs of the DUT |
+| `fragment` | The designs are in the [supported fragment](#supported-fragment). Combinational: neither design has state, so a single proof step covers every input, and their properties are immediate or in `initial` blocks, never clocked. Sequential: the clock and reset of the scope are 1-bit inputs of the DUT. Both: their only formal statements are assertions and assumptions |
+| `spec.domain_determinism` | The domain is well defined: two copies of the spec, whose undefined and undriven bits are resolved independently, agree on the domain; for a sequential spec, in every cycle, from independent initial states |
+| `spec.determinism` | The spec is defined on its domain: two such copies agree on every output and property, on the inputs in the domain of both |
+| `spec.domain` | The domain is not empty (for a sequential spec: some input is legal in cycle 0, with reset asserted), and the assumptions of a property spec do not depend on the outputs of the DUT |
 | `spec.uniqueness` | Property specs only: at most one output satisfies the spec for each input in the domain. SymbiYosys proves that any two outputs that both satisfy its assertions, for the same input, are equal |
 | `spec.totality` | Property specs only: at least one output satisfies the spec for each input in the domain. The DUT is the witness: this holds when `conformance` is proven, and is `MISSING` otherwise |
-| `conformance` | SymbiYosys proves, for every input in the domain, the DUT equal to an executable spec on every output, or every assertion of a property spec to hold for the outputs of the DUT |
-| `composition` | SymbiYosys proves, for every input in the domain, every property inside the DUT: the specs bound to its submodules, with their assumptions as assertions, and any assumption or assertion in its RTL. It is proven at once if there is none |
+| `conformance` | The backend proves, for every input in the domain (in every cycle, for a sequential IP), the DUT equal to an executable spec on every output, or every assertion of a property spec to hold for the outputs of the DUT |
+| `composition` | The backend proves, for every input in the domain, every property inside the DUT: the specs bound to its submodules, with their assumptions as assertions, and any assumption or assertion in its RTL. It is proven at once if there is none |
 
-An RTL-as-spec IP has only the `fragment`, `spec.determinism`, `spec.domain` and
-`composition` obligations, on its RTL: it is its own spec, so there is no interface to match
-and nothing to prove it against.
+An RTL-as-spec IP has only the `fragment`, `spec.domain_determinism`, `spec.determinism`,
+`spec.domain` and `composition` obligations, on its RTL: it is its own spec, so there is no
+interface to match and nothing to prove it against.
 
-Each proof runs SymbiYosys on a proof model: a design that instantiates the DUT, the spec
-or both, leaves their inputs free, assumes the domain, and asserts the theorem. The runner
-builds every proof model, not a person, from the netlists that the checks used: the DUT, with
-the specs of its submodules bound, and the spec, both elaborated once per configuration.
-For an executable spec, Yosys compares the outputs of DUT and spec (`miter -equiv`); for a
-property spec, a top module generated from the elaborated ports of the DUT connects it to the
-spec. Yosys changes the role of properties (`chformal`), never when or under which condition
-they are checked. Every proof is run the same way, as a complete proof (SymbiYosys `prove`
-mode), not a check of the first steps.
+The checks of the spec and the proofs run on models, the same for every backend
+(`models.py`). A model is a generated _top module_, which instantiates the DUT, the spec or
+both with the parameter values of the configuration and leaves their inputs free, and a _role table_, which says which properties are assumed, asserted or dropped.
+Its theorem is that the assumptions imply the assertions, or, for a cover, that some input satisfies the assumptions.
+The runner builds every model, not a person. A backend changes the role of properties, never
+when or under which condition they are checked, and runs every model as a complete proof,
+not a check of the first steps.
 
 Uniqueness and totality together make a property spec complete. Uniqueness alone also
 holds for a spec that no output satisfies; totality alone, for a spec that leaves an output
@@ -242,10 +263,17 @@ package that it uses: the change is then flagged for the IP it belongs to, if an
 
 ## Supported fragment
 
-Only purely combinational IPs are supported, and every output is checked for every input in
-the domain. The scope schema rejects any other `fragment`, and the `fragment` obligation
-reports designs with state, and properties that need it, as `UNSUPPORTED`. The proof covers
-the listed configurations only; it is not a proof for all parameter values.
+**Combinational** IPs (`fragment: combinational`, the default): neither design has state,
+and every output is checked for every input in the domain. The `fragment` obligation reports
+designs with state, and properties that need it, as `UNSUPPORTED`.
+
+**Sequential** IPs (`fragment: sequential`, `jasper` backend only) have one clock and one
+reset, given by the scope. Every register starts with an arbitrary value, reset is asserted
+in cycle 0 and free afterwards, and every output is checked in every cycle. Proofs are
+unbounded: a bounded result is `UNKNOWN`. The domain may depend on the state of the spec.
+
+Every proof covers the listed configurations only; it is not a proof for all parameter
+values.
 
 ## Code
 
@@ -253,31 +281,29 @@ The runner decides what has been established, so its code is what a reviewer mus
 It is split by the role each part plays in establishing a result, not by obligation. This
 keeps each trusted part small and in one place:
 
-- the proof models, which state what each proof proves. A proof model is the design that
-  SymbiYosys proves: it instantiates the DUT, the spec or both, leaves their inputs free,
-  assumes the domain, and asserts the theorem. For example, the proof model of
-  `conformance` for an executable spec feeds the same inputs to DUT and spec, and asserts
-  that their outputs are equal;
-- a single way to run a proof, shared by all proofs;
+- the models, which state what each check and proof proves, for every backend. For
+  example, the model of `conformance` for an executable spec feeds the same inputs to DUT
+  and spec, and asserts that their outputs are equal;
+- a single way to run a model per backend, shared by all models;
 - the rules that decide which obligations exist.
 
-A proof gets its meaning from its proof model and its place in the gate, while the way it
-is run is the same for all.
+A proof gets its meaning from its model and its place in the gate, while the way it is run
+is the same for all.
 
 | Module | Question it answers |
 |---|---|
 | `scope.py` | What is declared: loads and validates the scope, and expands its configurations |
-| `elaboration.py` | What does the elaborated design look like? Reads slang's AST of the DUT, for the modules instantiated inside it, and of other modules, such as their specs. Then elaborates and saves the netlists of the DUT, with the specs of its submodules bound, and of the spec |
+| `frontend.py` | What does the design look like? Reads it with the slang frontend: the modules inside the DUT, the ports, state, properties and packages of the DUT, with the specs of its submodules bound, and of the spec. Decides `interface` and `fragment` on it |
+| `slang.py` | What the runner knows about the slang frontend: its file lists, commands, AST and netlists |
 | `bind.py` | Which submodules of the DUT have specs, and how are they bound to them? Finds the specs in the file list, and writes the `bind` statements |
-| `checks.py` | Is the setup of a configuration valid? `interface`, `fragment`, `spec.determinism` and `spec.domain`, decided on the saved netlists: the first two in Python, the others with Yosys `sat` on the saved spec |
-| `harness.py` | What exactly does each proof prove? Builds its proof model from the saved netlists: the Yosys commands, which properties it assumes and asserts, the generated top modules, and the meaning of a pass or a counterexample. It reads and writes nothing |
-| `proofs.py` | How is a proof run? Wraps a proof model in a SymbiYosys configuration with fixed options, runs it, and maps its result to a status. It knows nothing about individual obligations |
+| `models.py` | What exactly does each check and proof prove? Builds its model: the generated top module, the role of each property, and the meaning of a pass or a failure. It reads and writes nothing |
+| `backend.py` | Which tools prove the models? The interface of a backend |
+| `yosys_backend.py`, `jasper_backend.py` | How a model is proven with SymbiYosys, or with Jasper, and how its result maps to a status |
 | `gate.py` | Which obligations does a spec require, in which order, and which are derived from others? |
 | `report.py` | What was established: statuses, the claim, and the report |
 | `review.py` | Which changes need manual functional review of a spec? Not part of a proof |
 | `manifest.py` | Which IPs does a run cover? Loads the manifest of `--manifest` |
 | `status.py` | What is the status of every IP? Tabulates the reports of earlier runs. Not part of a proof |
-| `yosys.py` | What the runner knows about Yosys and its slang frontend: the frontend commands, the AST, cell types, netlist and RTLIL dumps, log messages |
 | `util.py`, `cli.py` | Running tools; the command line |
 
 A run of `prove` goes through them in this order:
@@ -285,11 +311,12 @@ A run of `prove` goes through them in this order:
 1. `cli.py` reads the command line, and `scope.py` loads the scope.
 2. `gate.py` derives the obligations of every configuration from the scope, and runs the
    configurations in parallel.
-3. For each configuration, `elaboration.py` finds the modules instantiated inside the DUT,
-   `bind.py` binds their specs to them, and `elaboration.py` saves the netlists of the DUT and
-   of the spec. `checks.py` checks the setup on them. The proofs run only if all its checks
-   are proven; otherwise they are reported `MISSING`.
-4. For each proof, `harness.py` builds the proof model, and `proofs.py` runs it.
+3. For each configuration, `frontend.py` finds the modules instantiated inside the DUT,
+   `bind.py` binds their specs to them, and `frontend.py` reads the design and decides
+   `interface` and `fragment`.
+4. `models.py` builds the models of the checks of the spec and of the proofs, and the
+   backend proves them. The proofs count only if every check is proven; otherwise they are
+   reported `MISSING`.
 5. `gate.py` derives `spec.totality` from `conformance`, and `report.py` computes the claim
    and writes the report.
 
@@ -297,28 +324,35 @@ Where each obligation is decided:
 
 | Obligation | Decided in | How |
 |---|---|---|
-| `interface` | `checks.py` (`expected_spec_ports`) | The ports of the elaborated spec are compared with those its kind requires for the DUT |
-| `fragment` | `checks.py` | The cells of the elaborated DUT and spec are inspected |
-| `spec.determinism` | `checks.py` | Yosys `sat` on two copies of the spec |
-| `spec.domain` | `checks.py` | Yosys `sat` on the assumptions of the spec, and the cone of the outputs of the DUT |
-| `conformance` | `harness.py` (`executable_conformance`, `property_conformance`) | A proof, run by `proofs.py` |
-| `composition` | `harness.py` (`composition`), `gate.py` | A proof, run by `proofs.py`, unless there is nothing to prove |
-| `spec.uniqueness` | `harness.py` (`uniqueness`) | A proof, run by `proofs.py` |
+| `interface` | `frontend.py` (`expected_spec_ports`) | The ports of the spec are compared with those its kind requires for the DUT |
+| `fragment` | `frontend.py` | The state and properties of the DUT and spec are inspected |
+| `spec.domain_determinism` | `models.py` (`domain_determinism`) | A proof, on two copies of the spec |
+| `spec.determinism` | `models.py` (`determinism`) | A proof, on two copies of the spec |
+| `spec.domain` | `models.py` (`domain`) | A cover of the assumptions of the spec, which read no output of the DUT |
+| `conformance` | `models.py` (`conformance`) | A proof |
+| `composition` | `models.py` (`composition`), `gate.py` | A proof, unless there is nothing to prove |
+| `spec.uniqueness` | `models.py` (`uniqueness`) | A proof |
 | `spec.totality` | `gate.py` (`totality`) | Derived from `conformance`, with the DUT as witness |
 
-To add a proof, write its proof model in `harness.py`, and add it to the obligations of a spec
-kind and to `run_job` in `gate.py`; `proofs.py` does not change.
+To add a proof, write its model in `models.py`, and add it to the obligations of a spec kind
+in `gate.py`.
 
 ## Tests
 
 ```sh
-pytest
+pytest [--backend jasper]
 ```
 
-The tests use their own fixture IPs: `tests/fixtures/lzc`, with an executable and a property
-spec, and `tests/fixtures/pick`, an IP with a domain and an IP that instantiates it twice.
-They check that the runner proves correct designs, and rejects faulty designs, faulty or
-incomplete specs, property specs that allow several outputs or none for some input in their
-domain, undefined or empty domains, domains on outputs, instances used outside their
-domains, assumptions outside the spec, unsupported properties, undeclared outputs, and
-state.
+The tests use their own fixture IPs, in `tests/fixtures/`. They check that the runner
+proves correct designs, and rejects:
+
+- faulty designs;
+- faulty or incomplete specs;
+- property specs that allow several outputs or none for some input in their domain;
+- undefined or empty domains, and domains on outputs;
+- instances used outside their domains;
+- assumptions outside the spec;
+- unsupported properties;
+- undeclared outputs;
+- state in a combinational IP;
+- for sequential IPs, faults that need the reset rule or unbounded proofs to be caught.

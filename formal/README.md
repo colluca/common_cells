@@ -31,21 +31,25 @@ part of `make all`:
     sby -f ecc.sby sweep
 
 ### Spec-based verification with pulp-formal
-Some combinational IPs have a single canonical specification, and are checked by
+Some IPs have a single canonical specification, and are checked by
 [pulp-formal](pulp-formal/README.md). They are listed in `SPEC_IPS` in the `Makefile`.
+`BACKEND` chooses the pulp-formal backend: `yosys` (the default) checks the combinational
+IPs only, and skips the sequential ones; `jasper` (Cadence Jasper, with `JASPER` its
+command) checks all of them.
 Each `cc_<ip>` has a directory with these files:
 
 | File | Role |
 |---|---|
 | `cc_<ip>/cc_<ip>_spec.sv` | Canonical spec: a simple model with the same ports as `cc_<ip>`, or assertions on its inputs and outputs. Its assumptions, if any, restrict the inputs it is specified for; see the [pulp-formal README](pulp-formal/README.md). Absent if the RTL is its own spec |
-| `cc_<ip>/scope.yaml` | What is checked: the kind of spec and the parameter values to prove |
+| `cc_<ip>/scope.yaml` | What is checked: the kind of spec, the parameter values to prove and, for a sequential IP, its clock and reset.` |
 
 Where a separate spec would only restate the RTL, the RTL is its own spec (`spec_kind: rtl`
 in the scope). pulp-formal then only checks that the RTL is a valid spec, and never reports
 it as verified. Its domain, if any, is stated in the RTL with `` `ASSUME_I ``.
 
-`make cc_<ip>.check` (e.g. `make cc_lzc.check`) runs pulp-formal on `cc_<ip>`
-and writes `build/cc_<ip>/report.json`, and `make spec_checks` runs them all. Each
+`make cc_<ip>.check` (e.g. `make cc_counter.check BACKEND=jasper`)
+runs pulp-formal on `cc_<ip>` and writes `build/cc_<ip>/report.json`, and `make spec_checks`
+runs them all. Each
 fails unless every obligation is proven. The checks always run, as their
 dependencies are not tracked; CI reruns all of them on every change.
 
@@ -70,7 +74,7 @@ needs a functional review. On every pull request, the `Spec Review` CI job warns
 changes, annotating changed spec files.
 
 To review the changes from `origin/master` to the working tree (including
-staged, unstaged and untracked changes) for all IPs in `SPEC_IPS`, or for a single one, run:
+staged, unstaged and untracked changes) for all IPs with a spec, or for a single one, run:
 
     make spec_review [REVIEW_BASE=<revision>] [REVIEW_HEAD=<revision>]
     make cc_<ip>.review [REVIEW_BASE=<revision>] [REVIEW_HEAD=<revision>]

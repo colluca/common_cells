@@ -12,7 +12,8 @@ from pulp_formal.report import (ERROR, FAILED, MISSING, PARTIAL, PROVEN, RTL_AS_
                                 UNSUPPORTED, UNVERIFIED, VERIFIED)
 
 ALL_WIDTHS = range(1, 9)
-OBLIGATIONS = ('fragment', 'spec.determinism', 'spec.domain', 'composition')
+OBLIGATIONS = ('fragment', 'spec.domain_determinism', 'spec.determinism', 'spec.domain',
+               'composition')
 
 
 def prove(fx, widths=None, spec=None):

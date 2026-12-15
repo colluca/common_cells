@@ -44,7 +44,7 @@ def test_inputs_outside_the_domain_are_not_checked(fx):
     fx.mutate(DUT, 'assign empty_o = ~|in_i;', "assign empty_o = 1'b0;")
     add(fx, SPEC, NONZERO)
     rc, report = fx.prove(widths='2,3')
-    for ob in ('spec.determinism', 'spec.domain', 'conformance'):
+    for ob in ('spec.domain_determinism', 'spec.determinism', 'spec.domain', 'conformance'):
         assert all_equal(report, ob, (2, 3), PROVEN)
     assert 'in the domain' in detail(report, 'conformance', 2)
 
@@ -70,11 +70,13 @@ def test_property_spec_needs_to_be_complete_on_its_domain_only(fx):
 
 # The domain must be well defined --------------------------------------------------------
 
-def test_domain_depending_on_undefined_bits_fails_determinism(fx):
+def test_domain_depending_on_undefined_bits_fails_domain_determinism(fx):
     add(fx, SPEC, "  logic u;\n  always_comb nonzero: assume (in_i != '0 || u);")
     rc, report = fx.prove(widths='2')
-    assert all_equal(report, 'spec.determinism', (2,), FAILED)
-    assert 'domain' in detail(report, 'spec.determinism', 2)
+    assert all_equal(report, 'spec.domain_determinism', (2,), FAILED)
+    assert 'domain' in detail(report, 'spec.domain_determinism', 2)
+    # The outputs are defined wherever the domain holds.
+    assert all_equal(report, 'spec.determinism', (2,), PROVEN)
     assert all_equal(report, 'conformance', (2,), MISSING)
     assert_not_accepted(rc, report)
 
@@ -153,8 +155,9 @@ def test_unsupported_property_is_rejected(fx, text, problem):
 
 
 # Initial properties are parameter checks ------------------------------------------------
-# The frontend refuses an initial property that reads a signal, so its condition is a
-# constant, which the single step checks like any other property.
+# The slang frontend refuses an initial property that reads a signal, so its condition is a
+# constant, which the single step checks like any other property. Jasper ignores initial
+# blocks: the parameter values are those of the scope, which a person reviews like the spec.
 
 @pytest.mark.parametrize('path', [SPEC, DUT])
 def test_initial_property_that_holds_is_accepted(fx, path):
@@ -165,6 +168,7 @@ def test_initial_property_that_holds_is_accepted(fx, path):
     assert report['claim'] == VERIFIED
 
 
+@pytest.mark.yosys_only
 def test_initial_property_that_fails_fails_its_obligation(fx):
     # A parameter check of the DUT is a property inside it, which composition proves.
     add(fx, DUT, '  initial width_ok: assert (Width > 2);')
@@ -175,17 +179,20 @@ def test_initial_property_that_fails_fails_its_obligation(fx):
     assert_not_accepted(rc, report)
 
 
+@pytest.mark.yosys_only
 def test_initial_property_reading_a_signal_is_an_error(fx):
+    # The yosys backend cannot build its netlists.
     add(fx, SPEC, '  initial assert (in_i[0]);')
     rc, report = fx.prove(widths='2')
-    assert all_equal(report, 'fragment', (2,), ERROR)
+    assert all_equal(report, 'spec.determinism', (2,), ERROR)
     assert_not_accepted(rc, report)
 
-def test_property_the_frontend_cannot_read_is_an_error(fx):
-    # Temporal operators are not supported by the frontend, which refuses them.
+
+def test_temporal_property_in_a_combinational_spec_is_unsupported(fx):
+    # The frontend reads temporal operators, but a combinational IP has no clock.
     add(fx, SPEC, '  assert property (@(posedge in_i[0]) in_i[0] |=> in_i[0]);')
     rc, report = fx.prove(widths='2')
-    assert all_equal(report, 'fragment', (2,), ERROR)
-    assert 'unsupported SVA' in detail(report, 'fragment', 2)
+    assert all_equal(report, 'fragment', (2,), UNSUPPORTED)
+    assert 'clocked' in detail(report, 'fragment', 2)
     assert_not_accepted(rc, report)
 

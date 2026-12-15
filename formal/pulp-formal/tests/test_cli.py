@@ -17,7 +17,7 @@ def test_invalid_scope_fails_closed(fx):
 
 
 def test_unsupported_feature_runs_nothing(fx):
-    fx.edit_scope(lambda s: s.update(fragment='sequential'))
+    fx.edit_scope(lambda s: s.update(fragment='pipelined'))
     rc, report = fx.prove()
     assert rc != 0
     assert report['claim'] == UNVERIFIED

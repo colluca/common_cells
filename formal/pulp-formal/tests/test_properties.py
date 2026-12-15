@@ -12,13 +12,14 @@ status.
 import pytest
 
 from conftest import all_equal
-from pulp_formal import checks, harness, yosys
+from pulp_formal import frontend, models
 from pulp_formal.report import ERROR, FAILED, MISSING, PROVEN, VERIFIED
 
 ALL_WIDTHS = range(1, 9)
 PROPS = 'spec/fixture_lzc_props.sv'
-OBLIGATIONS = ('interface', 'fragment', 'spec.determinism', 'spec.domain', 'spec.uniqueness',
-               'spec.totality', 'conformance', 'composition')
+OBLIGATIONS = ('interface', 'fragment', 'spec.domain_determinism', 'spec.determinism',
+               'spec.domain', 'spec.uniqueness', 'spec.totality', 'conformance',
+               'composition')
 PROOFS = ('spec.uniqueness', 'spec.totality', 'conformance', 'composition')
 
 
@@ -120,10 +121,10 @@ def test_executable_spec_is_not_a_property_spec(fx):
 
 def test_interface_requirements_of_property_specs():
     def netlist(ports):
-        return yosys.Netlist(ports, [], [])
+        return frontend.Side(ports, [], [])
 
-    no_outputs = checks._interface(netlist({'a_i': ('input', 1)}),
-                                   netlist({'a_i': ('input', 1)}), 'properties', 'log')
+    no_outputs = frontend.interface(netlist({'a_i': ('input', 1)}),
+                                    netlist({'a_i': ('input', 1)}), 'properties', 'log')
     assert no_outputs['status'] == FAILED and 'no outputs' in no_outputs['detail']
 
 
@@ -136,8 +137,8 @@ def test_spec_without_assertions_is_an_error(fx):
     assert_not_accepted(rc, report)
 
 
-def test_harness_rejects_ports_it_cannot_represent():
-    with pytest.raises(harness.HarnessError, match='plain identifiers'):
-        harness.pair_top({'a i': ('input', 1), 'z_o': ('output', 1)}, True)
-    with pytest.raises(harness.HarnessError, match='neither inputs nor outputs'):
-        harness.uniqueness_top({'io': ('inout', 1), 'z_o': ('output', 1)})
+def test_models_reject_ports_they_cannot_represent():
+    with pytest.raises(models.ModelError, match='plain identifiers'):
+        models.split_ports({'a i': ('input', 1), 'z_o': ('output', 1)})
+    with pytest.raises(models.ModelError, match='neither inputs nor outputs'):
+        models.split_ports({'io': ('inout', 1), 'z_o': ('output', 1)})

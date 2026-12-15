@@ -11,13 +11,15 @@ fixture passes, so the negative results cannot come from a gate that rejects eve
 import json
 from unittest import mock
 
+import pytest
+
 from conftest import all_equal, statuses
-from pulp_formal import checks
+from pulp_formal import frontend
 from pulp_formal.report import ERROR, FAILED, MISSING, PROVEN, VERIFIED
 
 ALL_WIDTHS = range(1, 9)
-OBLIGATIONS = ('interface', 'fragment', 'spec.determinism', 'spec.domain', 'conformance',
-               'composition')
+OBLIGATIONS = ('interface', 'fragment', 'spec.domain_determinism', 'spec.determinism',
+               'spec.domain', 'conformance', 'composition')
 
 
 def assert_not_accepted(rc, report):
@@ -71,7 +73,8 @@ def test_wrong_empty_flag(fx):
 def test_missing_source_is_an_error(fx):
     fx.flist.write_text(fx.flist.read_text() + 'rtl/missing.sv\n')
     rc, report = fx.prove(widths='2')
-    for ob in ('interface', 'fragment', 'spec.determinism', 'spec.domain'):
+    for ob in ('interface', 'fragment', 'spec.domain_determinism', 'spec.determinism',
+               'spec.domain'):
         assert all_equal(report, ob, (2,), ERROR)
     assert all_equal(report, 'conformance', (2,), MISSING)
     assert_not_accepted(rc, report)
@@ -83,7 +86,8 @@ def test_results_of_an_earlier_run_are_not_reused(fx):
     # The DUT still elaborates, the spec no longer does.
     fx.flist.write_text(fx.flist.read_text().replace('spec/fixture_lzc_spec.sv\n', ''))
     rc, report = fx.prove(widths='2')
-    for ob in ('interface', 'fragment', 'spec.determinism', 'spec.domain'):
+    for ob in ('interface', 'fragment', 'spec.domain_determinism', 'spec.determinism',
+               'spec.domain'):
         assert all_equal(report, ob, (2,), ERROR)
     assert all_equal(report, 'conformance', (2,), MISSING)
     assert_not_accepted(rc, report)
@@ -106,18 +110,15 @@ def test_extra_output_fails_interface(fx):
     assert_not_accepted(rc, report)
 
 
+@pytest.mark.yosys_only
 def test_miter_rejects_port_mismatch_without_interface_check(fx):
     # Defence in depth: even if the interface check were wrong, the miter refuses to
     # compare designs with different ports.
-    real = checks.run_checks
-
     def lenient(*args):
-        res = real(*args)
-        res['interface'] = {'status': PROVEN, 'detail': 'forced', 'evidence': None}
-        return res
+        return {'status': PROVEN, 'detail': 'forced', 'evidence': None}
 
     add_extra_output(fx)
-    with mock.patch.object(checks, 'run_checks', lenient):
+    with mock.patch.object(frontend, 'interface', lenient):
         rc, report = fx.prove(widths='2')
     assert all_equal(report, 'conformance', (2,), ERROR)
     assert_not_accepted(rc, report)
@@ -164,7 +165,8 @@ def test_stateful_design_is_unsupported(fx):
     assert_not_accepted(rc, report)
 
 
-def test_report_records_tools(fx):
+def test_report_records_tools(fx, backend):
     fx.prove(widths='2')
     report = json.loads(fx.report_path().read_text())
-    assert set(report['tools']) == {'yosys', 'sby'}
+    assert report['tools']['backend'] == backend
+    assert set(report['tools']) == {'yosys', 'backend', {'yosys': 'sby', 'jasper': 'jasper'}[backend]}

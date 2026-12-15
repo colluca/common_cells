@@ -11,16 +11,13 @@ property spec is connected to every port of the instance, as its inputs. An exec
 connected to the inputs of the instance only, as its outputs would drive the outputs of the
 instance: it contributes its assumptions, and not its outputs.
 
-The ports and parameters of the specs are taken from their AST (`elaboration.py`).
+The ports and parameters of the specs are taken from their AST (`frontend.py`).
 """
 
 import dataclasses
-import re
 import shutil
-from pathlib import Path
 
-from . import elaboration
-from .util import HDL_SUFFIXES
+from . import frontend, slang
 
 SPEC_SUFFIX = '_spec'
 
@@ -50,7 +47,7 @@ def bindings(job, modules):
     """The bindings of the specs of `modules`, the submodules of the DUT of `job`, for those
     that have one."""
     dut = job.scope['dut']
-    listed = {path.name for path in sources(job.scope['flist'])}
+    listed = {path.name for path in slang.sources(job.scope['flist'])}
     specs = [m + SPEC_SUFFIX for m in modules if m + SPEC_SUFFIX + '.sv' in listed]
     if dut in modules and dut + SPEC_SUFFIX in specs:
         # A bind to the module of the DUT would bind the spec to the DUT itself too.
@@ -58,7 +55,7 @@ def bindings(job, modules):
                         'cannot be bound to them alone'.format(dut))
     found = []
     # A spec has the same ports, and parameter names, in every configuration.
-    for spec in (elaboration.read(job, specs, {}) if specs else []):
+    for spec in (frontend.read(job, specs, {}).instances if specs else []):
         directions = set(spec.ports.values())
         if not directions <= {'In', 'Out'}:
             raise BindError('{} has ports that are neither inputs nor outputs'.format(
@@ -91,32 +88,3 @@ def write(job, bindings):
     path = wd / SOURCE
     path.write_text(source(bindings))
     return str(path)
-
-
-# Sources --------------------------------------------------------------------------------
-
-def sources(flist):
-    """The HDL sources that the slang command file `flist` lists, also through the command
-    files it includes with -F. The other entries are +incdir+ and +define+ options; any other
-    option is an error, as its sources could be missed."""
-    flist = Path(flist)
-    try:
-        text = flist.read_text()
-    except OSError as e:
-        raise BindError('cannot read the file list: {}'.format(e))
-    text = re.sub(r'//[^\n]*', ' ', re.sub(r'/\*.*?\*/', ' ', text, flags=re.S))
-    tokens = iter(text.split())
-    found = []
-    for token in tokens:
-        if token.startswith('+'):
-            continue
-        if token == '-F':
-            # Paths in a command file given with -F are relative to it.
-            found += sources(flist.parent / next(tokens, ''))
-        elif token.startswith('-'):
-            raise BindError('{}: cannot list the sources with option {}'.format(flist, token))
-        elif token.endswith(HDL_SUFFIXES):
-            path = flist.parent / token
-            if path.is_file():
-                found.append(path)
-    return found

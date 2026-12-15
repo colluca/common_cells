@@ -110,3 +110,15 @@ formal:
   script:
     - make -B -C formal cdc_reset_ctrlr_half.check cdc_reset_ctrlr_composed.check spec_checks
     - make -C formal pulp_formal_test
+
+# Every IP, combinational and sequential, with the Jasper backend of pulp-formal. For the
+# combinational IPs, this is a second, independent backend next to Yosys above.
+formal-jasper:
+  timeout: 2h
+  script:
+    - make -B -C formal spec_checks BACKEND=jasper
+
+formal-jasper-test:
+  timeout: 2h
+  script:
+    - make -C formal pulp_formal_test BACKEND=jasper

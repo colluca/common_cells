@@ -38,12 +38,21 @@ def report(claim, kind=None, obs=(), proven=(), declared=0, module='x'):
 @pytest.fixture
 def tree(tmp_path):
     """A package with the given sources, a manifest of the given DUTs, with their scopes in
-    `<dut>/`, the given reports, and the `files` given by path relative to the package."""
-    def make(sources, duts, reports, extra=(), files=None):
+    `<dut>/`, the given reports, and the `files` given by path relative to the package. The
+    scope of a DUT has the kind of spec `kinds` gives, or else that of its report; with
+    neither, it has no scope file."""
+    def make(sources, duts, reports, extra=(), files=None, kinds=None):
         src = tmp_path / 'src'
         src.mkdir()
         for name in sources:
             (src / name).write_text('')
+        for dut in duts:
+            r = reports.get(dut)
+            kind = (kinds or {}).get(dut) or (
+                r['spec']['kind'] if isinstance(r, dict) and 'spec' in r else None)
+            if kind:
+                (tmp_path / dut).mkdir()
+                (tmp_path / dut / 'scope.yaml').write_text('spec_kind: {}\n'.format(kind))
         for rel, text in (files or {}).items():
             (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
             (tmp_path / rel).write_text(text)
@@ -98,16 +107,22 @@ def test_every_state(tree):
     summary, rows = tree(
         ['ip_exe.sv', 'ip_rtl.sv', 'ip_bad.sv', 'ip_failing.sv', 'ip_none.sv', 'ip_todo.sv',
          'ip_pkg.sv', 'ip_intf.sv'],
-        ['ip_exe', 'ip_rtl', 'ip_bad', 'ip_failing', 'ip_todo'], reports)
+        ['ip_exe', 'ip_rtl', 'ip_bad', 'ip_failing', 'ip_todo', 'ip_lost'], reports,
+        kinds={'ip_todo': 'rtl'})
     assert summary == [
-        '5 of 6 IPs have a spec: 1 verified, 1 rtl as spec, 1 partial, 1 unverified, '
-        '1 no report, 1 no spec',
+        '6 of 7 IPs have a spec: 1 verified, 1 rtl as spec, 1 partial, 1 unverified, '
+        '2 no report, 1 no spec',
         'configurations proven: 5 of 6 declared']
     # Packages and interfaces are not IPs.
     # By kind of spec, then by IP; those of unknown kind next, and those without a spec last.
-    assert list(rows) == ['ip_exe', 'ip_failing', 'ip_rtl', 'ip_bad', 'ip_todo', 'ip_none']
+    assert list(rows) == ['ip_exe', 'ip_failing', 'ip_rtl', 'ip_todo', 'ip_bad', 'ip_lost',
+                          'ip_none']
     assert (rows['ip_none']['state'], rows['ip_none']['spec']) == ('no spec', '-')
-    assert rows['ip_todo']['state'] == 'no report'
+    # The kind of spec is that of the scope, also without a report.
+    assert (rows['ip_todo']['state'], rows['ip_todo']['spec']) == ('no report', 'rtl')
+    assert set(cells(rows['ip_todo']).values()) == {'-'}
+    # Without a scope that can be read, the kind is unknown.
+    assert (rows['ip_lost']['state'], rows['ip_lost']['spec']) == ('no report', '-')
     assert (rows['ip_bad']['state'], rows['ip_bad']['spec']) == ('unverified', '-')
     assert set(cells(rows['ip_bad']).values()) == {'-'}
 
@@ -159,17 +174,19 @@ def test_columns_hold_every_obligation():
 def test_metrics():
     configs = ['W=1']
     rows = [
-        row('ip_none', False, None),
-        row('ip_todo', True, None),
-        row('ip_bad', True, report(UNVERIFIED)),
-        row('ip_exe', True, report(VERIFIED, 'executable', obligations('executable', configs),
-                                   configs, 1)),
-        row('ip_rtl', True, report(RTL_AS_SPEC, 'rtl', obligations('rtl', configs), configs, 1)),
-        row('ip_props', True, report(PARTIAL, 'properties', [], [], 1)),
+        row('ip_none', False, None, None),
+        row('ip_todo', True, 'rtl', None),
+        row('ip_lost', True, None, None),
+        row('ip_bad', True, None, report(UNVERIFIED)),
+        row('ip_exe', True, 'executable', report(VERIFIED, 'executable',
+                                                 obligations('executable', configs), configs, 1)),
+        row('ip_rtl', True, 'rtl', report(RTL_AS_SPEC, 'rtl', obligations('rtl', configs),
+                                          configs, 1)),
+        row('ip_props', True, 'properties', report(PARTIAL, 'properties', [], [], 1)),
     ]
     # An RTL-as-spec IP is not verified; the kinds follow gate order, then the unknown ones.
-    assert metrics(rows, {'ip_exe': (1, 2)}) == {'ips': 6, 'verified': 1, 'kinds': {
-        'executable': 1, 'properties': 1, 'rtl': 1, 'unknown': 2}, 'sizes': {'ip_exe': (1, 2)}}
+    assert metrics(rows, {'ip_exe': (1, 2)}) == {'ips': 7, 'verified': 1, 'kinds': {
+        'executable': 1, 'properties': 1, 'rtl': 2, 'unknown': 2}, 'sizes': {'ip_exe': (1, 2)}}
 
 
 def test_plot(tree, tmp_path):

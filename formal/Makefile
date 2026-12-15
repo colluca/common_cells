@@ -19,6 +19,7 @@
 
 YOSYS	?= yosys
 SBY	?= sby
+JASPER	?= jg
 BENDER	?= bender
 RM	?= rm -rf
 PYTHON	?= python3
@@ -36,11 +37,15 @@ FORMAL_FLIST := $(FORMAL_BUILDDIR)/formal.flist
 SPEC_IPS    := cc_lzc cc_heaviside cc_boxcar cc_onehot cc_popcount cc_binary_to_gray \
 	       cc_gray_to_binary cc_ecc_encode cc_ecc_decode cc_onehot_to_bin cc_stream_join \
 	       cc_stream_join_dynamic cc_stream_filter cc_stream_demux cc_stream_mux cc_read \
-	       cc_sub_per_hash
+	       cc_sub_per_hash cc_delta_counter cc_counter
 SPEC_CHECKS := $(addsuffix .check,$(SPEC_IPS))
 
+# The pulp-formal backend: yosys or jasper. pulp-formal skips the IPs a backend does not
+# check: yosys checks the combinational IPs only.
+BACKEND ?= yosys
+
 all: fifo.check counter.check fall_through_register.check \
-	cdc_reset_ctrlr_half.check cdc_reset_ctrlr_composed.check ecc.check $(SPEC_CHECKS)
+	cdc_reset_ctrlr_half.check cdc_reset_ctrlr_composed.check ecc.check spec_checks
 
 $(FORMAL_BUILDDIR):
 	mkdir -p $@
@@ -84,7 +89,8 @@ $(PULP_FORMAL_VENV)/installed: $(PULP_FORMAL_DIR)/pyproject.toml | $(FORMAL_BUIL
 
 $(SPEC_CHECKS): %.check: $(FORMAL_FLIST) $(PULP_FORMAL_VENV)/installed | $(FORMAL_BUILDDIR)
 	$(PULP_FORMAL) prove $* --scope $*/scope.yaml --flist $(FORMAL_FLIST) \
-		--yosys "$(YOSYS)" --sby "$(SBY)" --builddir $(FORMAL_BUILDDIR)
+		--backend $(BACKEND) --yosys "$(YOSYS)" --sby "$(SBY)" --jasper "$(JASPER)" \
+		--builddir $(FORMAL_BUILDDIR)
 
 spec_checks: $(SPEC_CHECKS)
 
@@ -133,7 +139,8 @@ spec_review: $(SPEC_REVIEWS)
 # Tests of pulp-formal itself, with the same tool commands as the proofs. YOSYS is passed
 # explicitly, as it is not exported to recipes (see above).
 pulp_formal_test: $(PULP_FORMAL_VENV)/installed
-	cd $(PULP_FORMAL_DIR) && YOSYS="$(YOSYS)" SBY="$(SBY)" $(PULP_FORMAL_VENV)/bin/pytest
+	cd $(PULP_FORMAL_DIR) && YOSYS="$(YOSYS)" SBY="$(SBY)" JASPER="$(JASPER)" \
+		$(PULP_FORMAL_VENV)/bin/pytest --backend $(BACKEND)
 
 cdc_reset_ctrlr_half.check: $(FORMAL_BUILDDIR)/cdc_reset_ctrlr_half.check
 

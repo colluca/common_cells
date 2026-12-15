@@ -11,7 +11,9 @@ from pathlib import Path
 
 import yaml
 
+from . import backend as backends
 from .bind import BindError
+from .slang import FileListError
 from .gate import run_obligations
 from .manifest import ManifestError, load_manifest
 from .report import ACCEPTED, Report
@@ -23,8 +25,16 @@ from .util import tool_version
 
 
 def tool_versions(args):
-    return {'yosys': tool_version(args.yosys, '-V'),
-            'sby': tool_version(args.sby, '--version')}
+    """The backend, and the versions of its tools. The slang frontend runs in Yosys for every
+    backend."""
+    tools = backends.get(args.backend).versions(_tools(args))
+    tools.setdefault('yosys', tool_version(args.yosys, '-V'))
+    return dict(tools, backend=args.backend)
+
+
+def _tools(args):
+    return {'yosys': args.yosys, 'sby': args.sby, 'jasper': args.jasper,
+            'timeout': args.timeout, 'backend': args.backend}
 
 
 def targets(args):
@@ -47,15 +57,19 @@ def targets(args):
 def prove(args):
     ips = targets(args)
     versions = tool_versions(args)
-    failed = [dut for dut, scope, spec in ips if prove_one(args, dut, scope, spec, versions)]
+    rcs = [(dut, prove_one(args, dut, scope, spec, versions)) for dut, scope, spec in ips]
+    failed = [dut for dut, rc in rcs if rc]
+    skipped = [dut for dut, rc in rcs if rc is None]
     if len(ips) > 1:
-        print('{} of {} IPs accepted{}'.format(
-            len(ips) - len(failed), len(ips),
+        print('{} of {} IPs accepted{}{}'.format(
+            len(ips) - len(failed) - len(skipped), len(ips),
+            '; skipped: ' + ', '.join(skipped) if skipped else '',
             '; not accepted: ' + ', '.join(failed) if failed else ''))
     return 1 if failed else 0
 
 
 def prove_one(args, dut, scope_path, spec, versions):
+    """0 if the IP is accepted, 1 if not, None if the backend does not check its fragment."""
     report = Report(versions, dut)
     try:
         scope = load_scope(scope_path, args.flist, dut, spec)
@@ -63,10 +77,15 @@ def prove_one(args, dut, scope_path, spec, versions):
         report.set_scope(None, error=str(e))
         return finish(report, Path(args.builddir).resolve() / dut / 'report.json')
 
+    # Skipped with no report, so that the report of another backend stays.
+    if scope['fragment'] not in backends.get(args.backend).fragments:
+        print('{}: skipped: the {} backend does not check {} IPs'.format(
+            dut, args.backend, scope['fragment']))
+        return None
+
     report.set_scope(scope)
     builddir = Path(args.builddir).resolve() / scope['dut']
-    tools = {'yosys': args.yosys, 'sby': args.sby, 'timeout': args.timeout}
-    report.add(run_obligations(scope, builddir, tools, args.jobs))
+    report.add(run_obligations(scope, builddir, _tools(args), args.jobs))
     return finish(report, builddir / 'report.json')
 
 
@@ -91,7 +110,7 @@ def review(args):
 def status(args):
     try:
         text, metrics = render_status(load_manifest(args.manifest), args.flist, args.builddir)
-    except (ManifestError, BindError) as e:
+    except (ManifestError, BindError, FileListError) as e:
         raise SystemExit('pulp-formal status: {}'.format(e))
     sys.stdout.write(text)
     if args.plot:
@@ -126,6 +145,12 @@ def build_parser():
     # Commands may hold several words, e.g. `oseda yosys`.
     p.add_argument('--yosys', type=shlex.split, default=os.environ.get('YOSYS', 'yosys'))
     p.add_argument('--sby', type=shlex.split, default=os.environ.get('SBY', 'sby'))
+    p.add_argument('--backend', choices=backends.NAMES,
+                   default=os.environ.get('PULP_FORMAL_BACKEND', backends.DEFAULT),
+                   help='tools that elaborate, check and prove (default: $PULP_FORMAL_BACKEND, '
+                        'or {})'.format(backends.DEFAULT))
+    p.add_argument('--jasper', type=shlex.split, default=os.environ.get('JASPER', 'jg'),
+                   help='Jasper command, for --backend jasper (default: $JASPER, or jg)')
     p.add_argument('--builddir', default='build', help='default: build')
     p.add_argument('--jobs', type=int, default=min(8, os.cpu_count() or 1))
     p.add_argument('--timeout', type=int, default=900, help='per tool run, in seconds')

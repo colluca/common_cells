@@ -48,6 +48,14 @@ def test_empty_scope_takes_every_default():
             'executable', 'combinational', {})
 
 
+def test_sequential_scope_defaults_to_the_common_cells_clock_and_reset():
+    s = sc.parse_scope('fragment: sequential\n')
+    assert (s['clock'], s['reset']) == ('clk_i', {'port': 'rst_ni', 'active': 'low'})
+    s = sc.parse_scope('fragment: sequential\nclock: clk\nreset: {port: rst, active: high}\n')
+    assert (s['clock'], s['reset']) == ('clk', {'port': 'rst', 'active': 'high'})
+    assert 'clock' not in sc.parse_scope('') and 'reset' not in sc.parse_scope('')
+
+
 @pytest.mark.parametrize('edit, message', [
     # Structure, checked by scope.schema.json.
     (lambda s: s.update(extra=1), r"^data must not contain {'extra'}"),
@@ -60,7 +68,7 @@ def test_empty_scope_takes_every_default():
     (lambda s: s['parameters'].update(Leading=[True]),
      r'^data\.parameters\.Leading\[0\] must be integer or string'),
     # Features this runner does not support yet.
-    (lambda s: s.update(fragment='sequential'), r'^data\.fragment '),
+    (lambda s: s.update(fragment='pipelined'), r'^data\.fragment '),
     (lambda s: s.update(spec_kind='model'), r'^data\.spec_kind '),
     # Checked by load_scope.
     (lambda s: s['parameters'].update(Width={'range': [4, 2]}), 'empty range'),

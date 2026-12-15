@@ -103,8 +103,9 @@ def test_domain_of_an_rtl_as_spec_dut_is_its_own_assumptions(pick):
     pick.mutate(PAIR, *UNCLAMPED)
     rc, report = pick.prove()
     assert statuses(report, 'composition') == {2: FAILED, 3: FAILED, 4: PROVEN}
-    # The DUT is the top of the proof: the names of its properties have no prefix.
-    assert '(failed: i_hi.i_pf_spec.legal_sel)' in detail(report, 'composition', 2)
+    # The DUT is the top of the proof: the names of its properties have no prefix. SymbiYosys
+    # names the first property that fails, Jasper all of them.
+    assert '(failed: i_hi.i_pf_spec.legal_sel' in detail(report, 'composition', 2)
     assert rc != 0 and report['claim'] != RTL_AS_SPEC
 
 

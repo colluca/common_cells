@@ -3,14 +3,20 @@
 # SPDX-License-Identifier: SHL-0.51
 """Shared helpers for the pulp-formal tests.
 
-The tests run Yosys and SymbiYosys on the fixture IPs in fixtures/, with the commands
-pulp-formal takes by default: $YOSYS and $SBY, or yosys and sby. fixtures/lzc has a single
-IP; fixtures/pick has an IP and another one that instantiates it, for composition.
+The tests run pulp-formal on the fixture IPs in fixtures/, with the backend of `--backend`
+(default: $PULP_FORMAL_BACKEND, or yosys) and the commands pulp-formal takes by default:
+$YOSYS and $SBY, or yosys and sby, and $JASPER, or jg. fixtures/lzc has a single IP;
+fixtures/pick has an IP and another one that instantiates it, for composition; fixtures/counter
+has a sequential IP, which only the Jasper backend supports.
+
+Tests marked `yosys_only` check the Yosys backend itself, and are skipped with any other;
+tests marked `jasper_only` likewise.
 """
 
 import contextlib
 import io
 import json
+import os
 import shutil
 from pathlib import Path
 
@@ -20,19 +26,45 @@ import yaml
 from pulp_formal import cli
 
 FIXTURES = Path(__file__).resolve().parent / 'fixtures'
+BACKENDS = ('yosys', 'jasper')
+
+
+def pytest_addoption(parser):
+    parser.addoption('--backend', choices=BACKENDS,
+                     default=os.environ.get('PULP_FORMAL_BACKEND', 'yosys'),
+                     help='backend that the end-to-end tests run pulp-formal with')
+
+
+def pytest_configure(config):
+    config.addinivalue_line('markers', 'yosys_only: checks the Yosys backend itself')
+    config.addinivalue_line('markers', 'jasper_only: checks the Jasper backend itself')
+
+
+def pytest_collection_modifyitems(config, items):
+    backend = config.getoption('--backend')
+    for item in items:
+        for name in BACKENDS:
+            if name != backend and item.get_closest_marker(name + '_only'):
+                item.add_marker(pytest.mark.skip(reason='{} backend only'.format(name)))
+
+
+@pytest.fixture
+def backend(request):
+    return request.config.getoption('--backend')
 
 
 class FixtureRun:
     """Runs pulp-formal on a copy of the fixture `name` in a temporary directory, with
-    `dut` as the DUT by default."""
+    `dut` as the DUT by default, with the backend `backend`."""
 
-    def __init__(self, tmp_path, name='lzc', dut='fixture_lzc'):
+    def __init__(self, tmp_path, name='lzc', dut='fixture_lzc', backend='yosys'):
         self.root = tmp_path / 'ip'
         shutil.copytree(str(FIXTURES / name), str(self.root))
         self.scope = self.root / 'scope.yaml'
         self.flist = self.root / 'sources.f'
         self.builddir = tmp_path / 'build'
         self.dut = dut
+        self.backend = backend
 
     def run(self, *argv):
         out = io.StringIO()
@@ -49,7 +81,7 @@ class FixtureRun:
             self.edit_scope(lambda s: s['parameters'].update(
                 Width=[int(w) for w in widths.split(',')]))
         argv = ['prove', self.dut, '--scope', self.scope, '--flist', self.flist,
-                '--builddir', self.builddir]
+                '--builddir', self.builddir, '--backend', self.backend]
         if spec:
             argv += ['--spec', spec]
         rc, _ = self.run(*argv)
@@ -75,13 +107,13 @@ class FixtureRun:
 
 
 @pytest.fixture
-def fx(tmp_path):
-    return FixtureRun(tmp_path)
+def fx(tmp_path, backend):
+    return FixtureRun(tmp_path, backend=backend)
 
 
 @pytest.fixture
-def pick(tmp_path):
-    return FixtureRun(tmp_path, 'pick', 'fixture_pick_pair')
+def pick(tmp_path, backend):
+    return FixtureRun(tmp_path, 'pick', 'fixture_pick_pair', backend)
 
 
 def status(report, obligation, width, leading):

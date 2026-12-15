@@ -124,6 +124,7 @@ sources:
       - formal/cc_cdc_reset_ctrlr_properties.sv
       - formal/cc_binary_to_gray/cc_binary_to_gray_spec.sv
       - formal/cc_boxcar/cc_boxcar_spec.sv
+      - formal/cc_delta_counter/cc_delta_counter_spec.sv
       - formal/cc_ecc_decode/cc_ecc_decode_spec.sv
       - formal/cc_ecc_encode/cc_ecc_encode_spec.sv
       - formal/cc_gray_to_binary/cc_gray_to_binary_spec.sv
