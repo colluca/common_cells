@@ -104,6 +104,7 @@ def test_every_state(tree):
             lambda c, ob: FAILED if (c, ob) == ('W=2', 'conformance') else None),
             ['W=1'], 2),
     }
+    reports['ip_exe']['wall_time'] = 83.25
     summary, rows = tree(
         ['ip_exe.sv', 'ip_rtl.sv', 'ip_bad.sv', 'ip_failing.sv', 'ip_none.sv', 'ip_todo.sv',
          'ip_pkg.sv', 'ip_intf.sv'],
@@ -135,6 +136,9 @@ def test_every_state(tree):
     assert cells(rows['ip_rtl'])['interface'] == '-'
     assert cells(rows['ip_failing'])['conformance'] == 'FAILED 1/2'
     assert cells(rows['ip_failing'])['spec.totality'] == 'PROVEN 2/2'
+    # The wall time of the run, if its report has one.
+    assert rows['ip_exe']['time'] == '83.2s'
+    assert rows['ip_rtl']['time'] == rows['ip_todo']['time'] == rows['ip_none']['time'] == '-'
 
 
 def test_a_dut_of_the_manifest_is_listed_also_if_not_in_the_sources(tree):

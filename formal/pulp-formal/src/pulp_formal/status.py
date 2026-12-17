@@ -97,8 +97,19 @@ def cell(obligations):
 
 
 def row(ip, has_spec, kind, report):
-    """The row of `ip`: its name, state, spec kind and the cell of every column. `kind` is
-    that of its scope, None if unknown."""
+    """The row of `ip`: its name, state, spec kind, the cell of every column and the wall
+    time of its run. `kind` is that of its scope, None if unknown."""
+    return _row(ip, has_spec, kind, report) + [wall_time(report)]
+
+
+def wall_time(report):
+    """The wall time of the run of `report`, NONE without one."""
+    if not report or 'wall_time' not in report:
+        return NONE
+    return '{:.1f}s'.format(report['wall_time'])
+
+
+def _row(ip, has_spec, kind, report):
     if not has_spec:
         return [ip, NO_SPEC, NONE] + [NONE] * len(COLUMNS)
     if report is None:
@@ -172,7 +183,7 @@ def render(rows, reports, sizes):
         lines.append('spec size: {} lines for {} lines of RTL ({:.2f}x), over {} IPs with a '
                      'separate spec'.format(spec, rtl, spec / rtl if rtl else 0, len(sizes)))
     lines.append('')
-    table = [['IP', 'state', 'spec'] + list(COLUMNS)] + rows
+    table = [['IP', 'state', 'spec'] + list(COLUMNS) + ['time']] + rows
     widths = [max(len(r[i]) for r in table) for i in range(len(table[0]))]
     lines += ['  '.join(c.ljust(w) for c, w in zip(r, widths)).rstrip() for r in table]
     return '\n'.join(lines) + '\n'

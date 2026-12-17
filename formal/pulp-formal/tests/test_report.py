@@ -47,3 +47,9 @@ def test_rtl_as_spec_is_never_verified(scope_status, obligations, claim):
 def test_proven_configurations():
     r = report(PROVEN, [('a', PROVEN), ('b', FAILED), ('c', PROVEN)])
     assert r.proven_configurations == ['a', 'c']
+
+
+def test_wall_time_runs_from_the_creation_of_the_report(monkeypatch):
+    clock = iter([10.0, 93.25])
+    monkeypatch.setattr('pulp_formal.report.time.monotonic', lambda: next(clock))
+    assert report(PROVEN, []).to_dict()['wall_time'] == 83.2

@@ -183,6 +183,7 @@ with the IPs without a spec last:
 | state | `no spec` if the manifest does not list the IP, `no report` if it has no report, otherwise the claim of its report |
 | spec | The kind of its spec |
 | one per obligation | Over all configurations: `PROVEN n/N`, or the worst other status and the number of configurations that have it, e.g. `FAILED 3/64`. `-` if the obligation does not apply |
+| time | The wall-clock time of the `prove` run on the IP |
 
 Reports are shown as written: one older than the sources is not detected.
 
@@ -218,8 +219,8 @@ free. Since a combinational DUT has an output for every input, its conformance p
 establishes totality, and no separate witness is needed.
 
 `prove` writes `<builddir>/<ip>/report.json`, even if the scope cannot be loaded. It holds
-the status of every obligation, the tool versions, the parameter values, and the configurations
-proven. A report describes one run: to
+the status of every obligation, the tool versions, the parameter values, the configurations
+proven, and the wall-clock time of the run. A report describes one run: to
 know the current status, run `prove` again.
 
 | Status | Meaning |

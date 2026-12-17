@@ -5,6 +5,7 @@
 
 import datetime
 import json
+import time
 from pathlib import Path
 
 from .scope import configurations
@@ -41,6 +42,8 @@ class Report:
         # The DUT is named on the command line, so a run whose scope fails to load names it too.
         self.dut = dut
         self.generated_at = datetime.datetime.now(datetime.timezone.utc).isoformat()
+        # The run on the IP starts with its report.
+        self.started = time.monotonic()
         self.tools = tools
         self.scope = None
         self.obligations = []
@@ -109,7 +112,9 @@ class Report:
     def to_dict(self):
         d = {'generated_at': self.generated_at,
              'tools': self.tools, 'ip': self.ip, 'claim': self.claim,
-             'blockers': self.blockers}
+             'blockers': self.blockers,
+             # Wall-clock seconds of the run on the IP, up to its report.
+             'wall_time': round(time.monotonic() - self.started, 1)}
         if self.scope:
             d['spec'] = {'module': self.scope['spec'], 'kind': self.scope['spec_kind']}
             d['domain'] = self.domain()
