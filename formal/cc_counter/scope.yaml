@@ -9,3 +9,4 @@ spec_kind: rtl
 parameters:
   Width: {range: [1, 16]}
   StickyOverflow: [0, 1]
+  RstVal: [0, 1]

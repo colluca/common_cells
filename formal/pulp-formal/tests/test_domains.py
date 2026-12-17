@@ -6,8 +6,8 @@ IP.
 
 The assumptions of a spec module define its input domain: every proof covers the inputs in
 the domain only. The domain must be well defined and not empty, may depend on the inputs of
-the DUT only, and comes from the spec module alone: an assumption anywhere else is an
-obligation. Only properties that a single-step proof checks soundly are supported.
+the DUT only, and comes from the spec, including the instances inside it: an assumption
+in the DUT is an obligation. Only properties that a single-step proof checks soundly are supported.
 """
 
 import pytest
@@ -90,9 +90,19 @@ def test_empty_domain_fails(fx):
     assert_not_accepted(rc, report)
 
 
-def test_domain_of_a_property_spec_on_outputs_fails(fx):
-    # An assumption on an output of the DUT would constrain the DUT, not its environment.
-    add(fx, PROPS, '  always_comb busy: assume (!empty_o);')
+@pytest.mark.parametrize('inner', [False, True])
+def test_domain_of_a_property_spec_on_outputs_fails(fx, inner):
+    # An assumption on an output of the DUT would constrain the DUT, not its environment,
+    # whether the spec states it or an instance inside it.
+    if inner:
+        add(fx, PROPS, '  fixture_busy i_busy (.e_i(empty_o));')
+        (fx.root / PROPS).write_text((fx.root / PROPS).read_text() + '''
+module fixture_busy (input logic e_i);
+  always_comb busy: assume (!e_i);
+endmodule
+''')
+    else:
+        add(fx, PROPS, '  always_comb busy: assume (!empty_o);')
     fx.edit_scope(lambda s: s.update(spec_kind='properties'))
     rc, report = fx.prove(widths='2', spec='fixture_lzc_props')
     assert all_equal(report, 'spec.domain', (2,), FAILED)
@@ -101,7 +111,7 @@ def test_domain_of_a_property_spec_on_outputs_fails(fx):
     assert_not_accepted(rc, report)
 
 
-# Assumptions outside the spec module are obligations ------------------------------------
+# Assumptions in the DUT are obligations, those inside the spec its domain ---------------
 
 def test_assumption_in_the_dut_is_an_obligation(fx):
     add(fx, DUT, NONZERO)
@@ -120,9 +130,10 @@ def test_assumption_in_the_dut_holds_in_the_domain_of_the_spec(fx):
     assert all_equal(report, 'composition', (2,), PROVEN)
 
 
-def test_assumption_of_an_instance_inside_the_spec_is_an_obligation(fx):
-    # The spec uses a module whose domain excludes zero, on any input: the spec must respect
-    # that domain, not narrow its own.
+def test_assumption_of_an_instance_inside_the_spec_is_part_of_its_domain(fx):
+    # The DUT is wrong for an all-zero input only, and the spec uses a module whose domain
+    # excludes zero: that domain is part of the domain of the spec.
+    fx.mutate(DUT, 'assign empty_o = ~|in_i;', "assign empty_o = 1'b0;")
     fx.mutate(SPEC, '  always_comb begin\n    logic found;',
               '  fixture_nonzero #(.Width(Width)) i_nonzero (.v_i(in_i));\n\n'
               '  always_comb begin\n    logic found;')
@@ -132,10 +143,8 @@ module fixture_nonzero #(parameter int unsigned Width = 4) (input logic [Width-1
 endmodule
 ''')
     rc, report = fx.prove(widths='2')
-    assert all_equal(report, 'spec.domain', (2,), PROVEN)
-    assert all_equal(report, 'conformance', (2,), FAILED)
-    assert 'nested' in detail(report, 'conformance', 2)
-    assert_not_accepted(rc, report)
+    for ob in ('spec.domain', 'conformance'):
+        assert all_equal(report, ob, (2,), PROVEN)
 
 
 # Supported properties -------------------------------------------------------------------

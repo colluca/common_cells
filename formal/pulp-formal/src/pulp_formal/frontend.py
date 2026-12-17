@@ -7,7 +7,7 @@ obligations decided on it alone: `interface` and `fragment`.
 slang's AST gives the modules instantiated inside the DUT, the ports and parameters of their
 specs, the properties of the DUT and of the spec, and the packages of the sources. A netlist
 that slang builds without the properties gives the widths of the ports and the state. The DUT
-is read with the bind statements of the specs of its submodules; the spec without them."""
+and the spec are read with the bind statements of the specs of the DUT's submodules."""
 
 import dataclasses
 import shutil
@@ -34,7 +34,6 @@ class Property:
     flavor: str       # assert, assume, cover, or the AST's kind for any other
     concurrent: bool  # a concurrent property, with a clock; otherwise immediate
     procedure: str    # the kind of procedure it is in: Initial, Final, AlwaysComb, ...
-    own: bool         # stated by the top module itself, not by an instance inside it
 
 
 @dataclasses.dataclass
@@ -49,7 +48,7 @@ class Side:
 class Design:
     """The designs of a configuration."""
     dut: Side       # with the specs of its submodules bound
-    spec: Side      # for an RTL-as-spec DUT, its RTL alone, without the specs of its submodules
+    spec: Side      # with the same bind statements
     packages: list  # names of the packages of the sources
     binds: str      # path of the bind statements
     evidence: str   # log of the elaboration
@@ -89,11 +88,11 @@ def read(job, tops, cfg, files=()):
 
 
 def elaborate(job, binds):
-    """The Design of `job`: the DUT, read with the bind statements `binds` (a path), and the
-    spec, read without them."""
+    """The Design of `job`: the DUT and the spec, read with the bind statements `binds` (a
+    path)."""
     dut, spec = job.scope['dut'], job.scope['spec']
     dut_ast = read(job, [dut], job.cfg, [binds])
-    spec_ast = read(job, [spec], job.cfg)
+    spec_ast = read(job, [spec], job.cfg, [binds])
     wd = job.workdir / 'frontend'
     # Results of an earlier run must not be read as those of this one.
     shutil.rmtree(str(wd), ignore_errors=True)
@@ -104,7 +103,7 @@ def elaborate(job, binds):
         slang.PLUGIN,
         slang.read_slang(job.scope['flist'], job.cfg, dut, [binds], '--ignore-assertions'),
         'proc', 'write_json dut.json', 'design -reset',
-        slang.read_slang(job.scope['flist'], job.cfg, spec, options='--ignore-assertions'),
+        slang.read_slang(job.scope['flist'], job.cfg, spec, [binds], '--ignore-assertions'),
         'proc', 'write_json spec.json', '']))
     rc, out = run_cmd(job.yosys + ['-q', '-l', 'netlists.log', 'netlists.ys'], wd, job.timeout)
     if rc is None:
@@ -119,9 +118,8 @@ def elaborate(job, binds):
 
     def side(top, ast):
         [inst] = ast.instances
-        props = [Property(p.flavor, p.concurrent, p.procedure, True) for p in inst.properties]
-        props += [Property(p.flavor, p.concurrent, p.procedure, False)
-                  for i in inst.descendants() for p in i.properties]
+        props = [Property(p.flavor, p.concurrent, p.procedure)
+                 for i in [inst] + list(inst.descendants()) for p in i.properties]
         return Side(nets[top].ports, nets[top].state, props)
 
     return Design(side(dut, dut_ast), side(spec, spec_ast),
@@ -131,9 +129,9 @@ def elaborate(job, binds):
 
 def inner_properties(job, design):
     """The properties that composition proves: all those inside the DUT, with its bound
-    specs, but the domain of an RTL-as-spec DUT, which are its own assumptions."""
+    specs, but the assumptions of an RTL-as-spec DUT, which are its domain."""
     rtl = job.scope['spec_kind'] == 'rtl'
-    return [p for p in design.dut.properties if not (rtl and p.own and p.flavor == 'assume')]
+    return [p for p in design.dut.properties if not (rtl and p.flavor == 'assume')]
 
 
 # The obligations decided on the design ---------------------------------------------------

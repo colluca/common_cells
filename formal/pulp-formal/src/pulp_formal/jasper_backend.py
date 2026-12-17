@@ -4,8 +4,8 @@
 """The `jasper` backend: Cadence Jasper proves the models (`models.py`), for combinational and
 sequential designs.
 
-One session per configuration runs every model: first those read without the bind
-statements, then, after reading the sources again with them, the others. A role is a Tcl
+One session per configuration reads the sources, with the bind statements, and runs every
+model. A role is a Tcl
 procedure on the properties of its instance (`PROCS`). Each model must have as many targets as
 the frontend found properties for it: Jasper ignores `initial` and `final` blocks, and must
 have read every other property.
@@ -43,17 +43,8 @@ class JasperBackend(Backend):
                     for m in models}
         tops = job.workdir / 'pf_models.sv'
         tops.write_text('\n'.join(m.top for m in models))
-        body = []
-        for binds in (False, True):
-            group = [m for m in models if m.binds == binds]
-            if not group:
-                continue
-            if body:
-                body += ['clear -all', 'set_elaborate_single_run_mode off',
-                         'set_prove_time_limit {}s'.format(job.timeout)]
-            body.append('analyze -sv12 -f {} {} {}'.format(
-                flist, design.binds if binds else '', tops))
-            body += [_tcl(job, m) for m in group]
+        body = ['analyze -sv12 -f {} {} {}'.format(flist, design.binds, tops)]
+        body += [_tcl(job, m) for m in models]
         session = run(job, 'jasper_prove', '\n'.join(body),
                       job.timeout * (len(models) + 1) + 300)
         res = {}
@@ -70,24 +61,26 @@ def _tcl(job, model):
     """The Tcl block that elaborates `model`, sets up its clock and reset, applies its roles,
     and proves its targets."""
     clocks = clocking(job)
-    lines = ['elaborate -top pf_' + model.name,
+    # Jasper black-boxes multipliers, dividers and large arrays by default, which frees their
+    # outputs: a cover could then be reached, or an assumption met, that the design rules out.
+    lines = ['elaborate -disable_auto_bbox -top pf_' + model.name,
              "pf_sequential {} {} 1'b{}".format(*clocks) if clocks else 'pf_combinational']
     if model.independent:
         inst, prefix = model.independent
-        lines += ['foreach a [pf_props assume {} own] {{'.format(inst),
+        lines += ['foreach a [pf_props assume {}] {{'.format(inst),
                   '  foreach s [get_fanin $a -transitive] {',
                   '    if {{[string match {}* $s]}} {{ pf_emit dependence {} $a $s }}'.format(
                       prefix, model.name),
                   '  }',
                   '}']
     for r in model.roles:
-        props = '[pf_props {} "{}" {}]'.format(r.flavor, r.instance, r.which)
+        props = '[pf_props {} "{}"]'.format(r.flavor, r.instance)
         if r.action == 'remove':
             lines.append('pf_remove {} {}'.format(r.flavor, props))
         else:
             lines.append('pf_{} {}'.format(r.action, props))
     lines.append('pf_prove {} {}'.format(
-        model.name, '[pf_list cover]' if model.cover else '[pf_props assert "" all]'))
+        model.name, '[pf_list cover]' if model.cover else '[pf_props assert ""]'))
     return 'pf_model {} {{\n{}\n}}\n'.format(model.name, '\n'.join('  ' + l for l in lines))
 
 
@@ -132,29 +125,13 @@ proc pf_list {type} {
   return $r
 }
 
-# The instance, as a path relative to the top, that states the property `name`: the longest
-# instance path that its scope starts with, or "" for the top itself.
-proc pf_owner {name} {
-  set rel [join [lrange [split [lindex [split $name :] 0] .] 1 end] .]
-  set best ""
-  foreach inst [lrange [get_design_info -list instance -silent] 1 end] {
-    if {[string first "$inst." $rel] == 0 && [string length $inst] > [string length $best]} {
-      set best $inst
-    }
-  }
-  return $best
-}
-
 # The properties of `type` inside the instance `inst` (a path relative to the top, or "" for
-# the whole design): `own` those that `inst` states itself, `inner` those of the instances
-# inside it, `all` both.
-proc pf_props {type inst which} {
+# the whole design): those it states and those of the instances inside it.
+proc pf_props {type inst} {
   set r {}
   foreach n [pf_list $type] {
     set rel [join [lrange [split [lindex [split $n :] 0] .] 1 end] .]
-    if {$inst ne "" && [string first "$inst." $rel] != 0} { continue }
-    set own [expr {[pf_owner $n] eq $inst}]
-    if {$which eq "all" || ($which eq "own") == $own} { lappend r $n }
+    if {$inst eq "" || [string first "$inst." $rel] == 0} { lappend r $n }
   }
   return $r
 }

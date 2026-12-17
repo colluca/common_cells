@@ -49,25 +49,24 @@ class YosysBackend(Backend):
         return res
 
 
-def _select(model, instance, which):
-    """The modules of the properties of `instance` (`which`: own, inner or all)."""
-    top = 'pf_' + model
+def _select(model, instance):
+    """The modules of the properties inside `instance`: those it states and those of the
+    instances inside it."""
     if instance == '':
-        return {'own': top, 'inner': '*${}.*'.format(top), 'all': '*'}[which]
-    own, inner = '*${}.{}'.format(top, instance), '*${}.{}.*'.format(top, instance)
-    return {'own': own, 'inner': inner, 'all': '{} {} %u'.format(own, inner)}[which]
+        return '*'
+    return '*$pf_{0}.{1} *$pf_{0}.{1}.* %u'.format(model, instance)
 
 
 def _script(job, design, model, top, dependence):
-    files = ([design.binds] if model.binds else []) + [top]
-    lines = [slang.PLUGIN, slang.read_slang(job.scope['flist'], {}, 'pf_' + model.name, files),
+    lines = [slang.PLUGIN,
+             slang.read_slang(job.scope['flist'], {}, 'pf_' + model.name, [design.binds, top]),
              'proc']
     if model.independent:
         inst, _ = model.independent
         lines.append('setattr -set pf_independent 1 t:$check {} %i'.format(
-            _select(model.name, inst, 'own')))
+            _select(model.name, inst)))
     lines += ['chformal -{} {} {}'.format(r.flavor, _CHFORMAL[r.action],
-                                          _select(model.name, r.instance, r.which))
+                                          _select(model.name, r.instance))
               for r in model.roles]
     lines += ['flatten', 'setundef -undriven -anyseq'] + LOWER_PROPERTIES
     if model.independent:

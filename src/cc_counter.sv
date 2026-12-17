@@ -13,7 +13,9 @@
 
 module cc_counter #(
     parameter int unsigned Width = 4,
-    parameter bit StickyOverflow = 1'b0
+    parameter bit StickyOverflow = 1'b0,
+    /// The count after reset or clear
+    parameter logic [Width-1:0] RstVal = '0
 )(
     input  logic             clk_i,   // Clock
     input  logic             rst_ni,  // Asynchronous reset active low
@@ -27,7 +29,8 @@ module cc_counter #(
 );
     cc_delta_counter #(
         .Width          (Width),
-        .StickyOverflow (StickyOverflow)
+        .StickyOverflow (StickyOverflow),
+        .RstVal         (RstVal)
     ) i_counter (
         .clk_i,
         .rst_ni,

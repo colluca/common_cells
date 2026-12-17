@@ -1,0 +1,12 @@
+# yaml-language-server: $schema=../pulp-formal/src/pulp_formal/scope.schema.json
+# Copyright 2026 ETH Zurich and University of Bologna.
+# Solderpad Hardware License, Version 0.51, see LICENSE for details.
+# SPDX-License-Identifier: SHL-0.51
+
+# cc_counter, which counts the pending requests, and a comparison with credit_i: a separate
+# spec would only restate the RTL. Its domain, stated in the RTL, requires every response to
+# answer a pending request.
+fragment: sequential
+spec_kind: rtl
+parameters:
+  MaxNumPending: {range: [1, 16]}

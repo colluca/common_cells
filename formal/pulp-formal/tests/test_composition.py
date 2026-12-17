@@ -7,8 +7,9 @@ fixture_pick twice.
 The spec of fixture_pick has a domain: its select must be within its data. fixture_pick_pair
 keeps the select of its upper instance within the data, and masks the output of that
 instance where it would not be. Without that, its outputs are still correct, but it relies on
-fixture_pick outside its domain: composition must find that, as no internal domain is ever
-assumed.
+fixture_pick outside its domain: composition must find that, as a DUT with a separate spec
+must work on the whole domain of its spec. An RTL-as-spec DUT takes the domains of its
+instances into its own instead.
 """
 
 from pulp_formal import bind
@@ -22,6 +23,7 @@ CHILD_SPEC = 'spec/fixture_pick_spec.sv'
 UNCLAMPED = ("  assign sel_hi = hi_valid ? sel_i + 2'd1 : 2'd0;",
              "  assign sel_hi = sel_i + 2'd1;")
 OWN_DOMAIN = ('\nendmodule', '\n  always_comb legal_sel: assume (sel_i < Width);\n\nendmodule')
+LAST_SEL = ('\nendmodule', '\n  always_comb last_sel: assume (sel_i == Width - 1);\n\nendmodule')
 
 
 def statuses(report, obligation):
@@ -87,25 +89,25 @@ def test_assumption_in_the_rtl_of_an_instance_is_an_obligation(pick):
     assert 'none, as no submodule' in detail(report, 'composition', 2)
 
 
-def test_domain_of_an_rtl_as_spec_dut_is_its_own_assumptions(pick):
+def test_domain_of_an_rtl_as_spec_dut_includes_those_of_its_instances(pick):
     pick.edit_scope(lambda s: s.update(spec_kind='rtl'))
-    # Without a domain, the RTL is no valid spec: its lower bit is undefined for a select
-    # past the end of the data.
-    rc, report = pick.prove()
-    assert statuses(report, 'spec.determinism') == {2: FAILED, 3: FAILED, 4: PROVEN}
-    pick.mutate(PAIR, *OWN_DOMAIN)
+    # The domain of i_lo keeps the select within the data, so the RTL is a valid spec
+    # without a domain of its own.
     rc, report = pick.prove()
     assert rc == 0
     assert report['claim'] == RTL_AS_SPEC
-    assert statuses(report, 'spec.domain') == dict.fromkeys(WIDTHS, PROVEN)
-    assert statuses(report, 'composition') == dict.fromkeys(WIDTHS, PROVEN)
-    # Its own domain is not that of its instances.
+    for ob in ('spec.determinism', 'spec.domain', 'composition'):
+        assert statuses(report, ob) == dict.fromkeys(WIDTHS, PROVEN)
+    # An instance given a select outside its domain narrows the domain, and fails nothing.
     pick.mutate(PAIR, *UNCLAMPED)
     rc, report = pick.prove()
-    assert statuses(report, 'composition') == {2: FAILED, 3: FAILED, 4: PROVEN}
-    # The DUT is the top of the proof: the names of its properties have no prefix. SymbiYosys
-    # names the first property that fails, Jasper all of them.
-    assert '(failed: i_hi.i_pf_spec.legal_sel' in detail(report, 'composition', 2)
+    assert rc == 0
+    assert report['claim'] == RTL_AS_SPEC
+    # The checks of the spec see the domains of its instances: with the select at the end of
+    # the data, no input is in that of the upper instance, but where the select wraps around.
+    pick.mutate(PAIR, *LAST_SEL)
+    rc, report = pick.prove()
+    assert statuses(report, 'spec.domain') == {2: FAILED, 3: FAILED, 4: PROVEN}
     assert rc != 0 and report['claim'] != RTL_AS_SPEC
 
 

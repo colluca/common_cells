@@ -35,23 +35,36 @@ module cc_serial_deglitch #(
 );
     localparam int unsigned CntWidth = cc_pkg::idx_width(Threshold + 1);
 
-    logic [CntWidth-1:0] count_q, count_d;
+    logic [CntWidth-1:0] count_q;
     logic                mismatch, stable_edge;
-    logic                count_load, count_clear;
+    logic                count_en, count_clear;
     logic                q_d;
 
     assign mismatch = (d_i != q_o);
-    assign count_d  = count_q + CntWidth'(1);
 
-    // Update when the mismatch counter reaches Threshold.
-    assign stable_edge = en_i && mismatch && (count_d == CntWidth'(Threshold));
+    // Update on the Threshold-th consecutive mismatch.
+    assign stable_edge = en_i && mismatch && (count_q == CntWidth'(Threshold - 1));
     // Clear if signal is not different/stable or when updating the output.
     assign count_clear = clr_i || restart_i || (en_i && !mismatch) || stable_edge;
-    assign count_load  = en_i && mismatch && !stable_edge;
+    assign count_en    = en_i && mismatch && !stable_edge;
+
+    // Counts the consecutive enabled cycles in which d_i differs from q_o.
+    cc_counter #(
+        .Width (CntWidth)
+    ) i_mismatch_counter (
+        .clk_i,
+        .rst_ni,
+        .clr_i      (count_clear),
+        .en_i       (count_en),
+        .load_i     (1'b0),
+        .down_i     (1'b0),
+        .d_i        ('0),
+        .q_o        (count_q),
+        .overflow_o ()
+    );
 
     assign q_d = (restart_i || stable_edge) ? d_i : q_o;
 
-    `FFLARNC(count_q, count_d, count_load, count_clear, '0,  clk_i, rst_ni)
     `FFARNC(q_o, q_d, clr_i, 1'b0, clk_i, rst_ni)
 
 `ifndef COMMON_CELLS_ASSERTS_OFF

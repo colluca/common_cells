@@ -26,8 +26,9 @@ PROOF_OBLIGATIONS = ('conformance', 'spec.uniqueness', 'composition')
 # The obligations of a configuration, by kind of spec. A property spec must also be complete:
 # it allows at most one output (uniqueness) and at least one output (totality) per input in
 # its domain. An RTL-as-spec DUT is its own spec: it has no interface to match and nothing to
-# be proven against, and is only checked to be a valid spec. Every DUT must respect the
-# domains of the instances inside it (composition).
+# be proven against, and is only checked to be a valid spec. On the domain of its spec, every
+# DUT must satisfy the assertions inside it and, unless it is its own spec, its assumptions
+# too (composition).
 OBLIGATIONS = {
     'executable': CHECK_OBLIGATIONS + ('conformance', 'composition'),
     'properties': CHECK_OBLIGATIONS + ('spec.uniqueness', 'spec.totality',

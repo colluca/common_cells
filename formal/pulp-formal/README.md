@@ -44,10 +44,10 @@ DUT, and takes one of three forms, chosen by `spec_kind` in the scope:
 - `rtl`: the RTL of the DUT is its own spec, with no separate spec module. Nothing is
   proven against it: it is only checked to be a valid spec.
 
-**Input domain.** The assumptions of the spec module itself define its input domain, the
-inputs for which the spec defines the behaviour of the DUT. Every proof covers the inputs in
-the domain only. Without assumptions, every input is in the domain. The domain is part of the
-spec, reviewed as such:
+**Input domain.** The assumptions in the spec, including those of the instances inside it,
+define its input domain, the inputs for which the spec defines the behaviour of the DUT.
+Every proof covers the inputs in the domain only. Without assumptions, every input is in the
+domain. The domain is part of the spec, reviewed as such:
 
 ```systemverilog
 always_comb begin
@@ -57,11 +57,12 @@ end
 ```
 
 The assumptions of a property spec may depend on the inputs of the DUT only, never on its
-outputs, which they would constrain instead. Every other assumption is a requirement on the
-design around it, so pulp-formal turns it into an assertion, and proves it: an assumption in
-an instance inside the spec, in the RTL of the DUT or of an instance inside it, or in the spec
-of such an instance. No internal domain is ever assumed. An RTL-as-spec DUT is its own spec,
-so the assumptions of its top module are its domain.
+outputs, which they would constrain instead.
+
+The spec alone defines the domain: assumptions in the DUT should not narrow the domain. pulp-formal turns
+them into assertions, requirements that the DUT must meet on the whole domain of its spec.
+This applies to the assumptions in the RTL of the DUT, that of its submodules, and the specs bound to them (see
+Composition). An RTL-as-spec DUT is its own spec, so the assumptions are not converted, since they define its domain.
 
 **Properties.** Specs state assertions and assumptions: immediate ones, e.g. in an
 `always_comb` block, and, for sequential IPs, also concurrent ones. A spec may not state
@@ -83,7 +84,8 @@ Specs compose by these rules, which the runner does not enforce; reviewers do:
   separate specs and be verified for the configurations it uses, so that a change to their
   behaviour shows as a change to their specs.
 
-**Composition.** The runner checks that the DUT uses the IPs inside it within their domains.
+**Composition.** The runner checks that a DUT with a separate spec uses the IPs inside it
+within their domains; an RTL-as-spec DUT takes their domains into its own.
 A module `X` has a spec if the file list lists a file named `X_spec.sv`, which declares the
 module `X_spec`. The runner binds it to every instance of `X` inside the DUT with a generated
 `bind` statement, which forwards its parameters from the instance by name. A property spec is
@@ -196,7 +198,7 @@ For every configuration, `prove` establishes:
 | `spec.uniqueness` | Property specs only: at most one output satisfies the spec for each input in the domain. SymbiYosys proves that any two outputs that both satisfy its assertions, for the same input, are equal |
 | `spec.totality` | Property specs only: at least one output satisfies the spec for each input in the domain. The DUT is the witness: this holds when `conformance` is proven, and is `MISSING` otherwise |
 | `conformance` | The backend proves, for every input in the domain (in every cycle, for a sequential IP), the DUT equal to an executable spec on every output, or every assertion of a property spec to hold for the outputs of the DUT |
-| `composition` | The backend proves, for every input in the domain, every property inside the DUT: the specs bound to its submodules, with their assumptions as assertions, and any assumption or assertion in its RTL. It is proven at once if there is none |
+| `composition` | The backend proves, for every input in the domain, every assertion inside the DUT, in its RTL and in the specs bound to its submodules, and, unless the DUT is its own spec, every assumption there, as an assertion. It is proven at once if there is none |
 
 An RTL-as-spec IP has only the `fragment`, `spec.domain_determinism`, `spec.determinism`,
 `spec.domain` and `composition` obligations, on its RTL: it is its own spec, so there is no
@@ -258,8 +260,8 @@ merge base: its spec is new, and reviewed as such. For the others:
 
 A scope that cannot be read counts as possibly of any kind. The RTL of an IP with a separate
 spec is not flagged, as its proof checks it. No dependencies are tracked, so an IP with no
-flagged change may still change meaning, e.g. through a spec that its spec instantiates, or a
-package that it uses: the change is then flagged for the IP it belongs to, if any.
+flagged change may still change meaning, e.g. through a spec that its spec instantiates or
+that is bound to one of its submodules, or a package that it uses: the change is then flagged for the IP it belongs to, if any.
 
 ## Supported fragment
 
@@ -351,7 +353,7 @@ proves correct designs, and rejects:
 - property specs that allow several outputs or none for some input in their domain;
 - undefined or empty domains, and domains on outputs;
 - instances used outside their domains;
-- assumptions outside the spec;
+- DUTs whose assumptions do not hold on the whole domain of their spec;
 - unsupported properties;
 - undeclared outputs;
 - state in a combinational IP;

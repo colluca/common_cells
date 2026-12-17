@@ -8,6 +8,8 @@
 // CONDITIONS OF ANY KIND, either express or implied. See the License for the
 // specific language governing permissions and limitations under the License.
 
+`include "common_cells/assertions.svh"
+
 /// Canonical property specification of `cc_gray_to_binary`: `z_o` is the binary number whose
 /// Gray code is `a_i`.
 module cc_gray_to_binary_spec #(
@@ -22,7 +24,7 @@ module cc_gray_to_binary_spec #(
   cc_binary_to_gray_spec #(.Width(Width)) i_gray (.a_i(z_o), .z_o(gray));
 
   always_comb begin
-    inverse: assert (gray == a_i);
+    `ASSERT_I(inverse, gray == a_i)
   end
 
 endmodule : cc_gray_to_binary_spec

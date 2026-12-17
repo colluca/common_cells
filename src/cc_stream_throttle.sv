@@ -4,7 +4,7 @@
 //
 // Thomas Benz <tbenz@ethz.ch>
 
-`include "common_cells/registers.svh"
+`include "common_cells/assertions.svh"
 
 /// Throttles a ready valid handshaked bus. The maximum number of outstanding transfers have to
 /// be set as a compile-time parameter, whereas the number of outstanding transfers can be set
@@ -39,46 +39,52 @@ module cc_stream_throttle #(
     /// Response ready in
     input  logic    rsp_ready_i,
 
-    /// Amount of credit (number of outstanding transfers)
+    /// Amount of credit (number of outstanding transfers); 0 blocks all requests
     input  credit_t credit_i
 );
 
-    // we use a credit counter to keep track of how many transfers are pending at any point in
-    // time. Valid is passed-through if there is credit.
-    credit_t credit_d, credit_q;
+    // The number of pending transfers: requests passed on, minus responses received. Valid is
+    // passed through while it is below the credit.
+    credit_t credit_q;
+
+    logic req_handshake, rsp_handshake;
 
     // we have credit available
     logic credit_available;
 
-    // implement the counter. If credit is available let the valid pass, else block it. Increment
-    // the counter once a request happens, decrement once a response arrives. Assumes in-order
-    // responses.
-    always_comb begin : proc_credit_counter
+    assign req_handshake = req_valid_o & req_ready_o;
+    assign rsp_handshake = rsp_valid_i & rsp_ready_i;
 
-        // default: keep state
-        credit_d = credit_q;
+    // Count up on a request and down on a response, which assumes in-order responses. A request
+    // and a response in the same cycle cancel out.
+    cc_counter #(
+        .Width (CntWidth)
+    ) i_credit_counter (
+        .clk_i,
+        .rst_ni,
+        .clr_i,
+        .en_i       (req_handshake ^ rsp_handshake),
+        .load_i     (1'b0),
+        .down_i     (rsp_handshake),
+        .d_i        ('0),
+        .q_o        (credit_q),
+        .overflow_o ()
+    );
 
-        // on valid outgoing request: count up
-        if (req_ready_o & req_valid_o) begin
-            credit_d = credit_d + 'd1;
-        end
+    // credit is available while fewer transfers are pending than the credit allows, so a credit of
+    // 0 blocks all requests
+    assign credit_available = credit_q < credit_i;
 
-        // on valid response: count down
-        if (rsp_valid_i & rsp_ready_i) begin
-            credit_d = credit_d - 'd1;
-        end
-    end
-
-    // credit is available
-    assign credit_available = credit_q <= (credit_i - 'd1);
-
-    // a request id passed on as valid if the input is valid and we have credit.
+    // a request is passed on as valid if the input is valid and we have credit.
     assign req_valid_o = req_valid_i & credit_available;
 
-    // a request id passed on as ready if the input is ready and we have credit.
+    // a request is passed on as ready if the input is ready and we have credit.
     assign req_ready_o = req_ready_i & credit_available;
 
-    // state
-    `FFARNC(credit_q, credit_d, clr_i, '0, clk_i, rst_ni)
+    // A requirement on the inputs: every response answers a previous request, or one accepted in
+    // the same cycle.
+    `ifndef COMMON_CELLS_ASSERTS_OFF
+    `ASSUME(RspAnswersReq, !rsp_handshake || credit_q != '0 || req_handshake)
+    `endif
 
 endmodule : cc_stream_throttle

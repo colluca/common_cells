@@ -231,6 +231,16 @@ def test_domain_that_excludes_the_reset_in_cycle_0_is_empty(ctr):
     assert_not_accepted(rc, report)
 
 
+@pytest.mark.jasper_only
+def test_domain_that_is_empty_through_a_multiplication_is_empty(ctr):
+    # Jasper black-boxes multipliers by default, which frees their outputs: the domain would
+    # then not be empty.
+    add(ctr, SPEC, '  always_comb times_three: assume (count * 3 != count + count + count);')
+    rc, report = prove(ctr, (2,))
+    assert status(report, 'spec.domain', 2) == FAILED
+    assert_not_accepted(rc, report)
+
+
 # Clocking -------------------------------------------------------------------------------
 # No structural clock check is needed: Jasper models a second clock and a gated clock, so a
 # spec that ignores them is not accepted. If it did not, e.g. froze the registers on them,

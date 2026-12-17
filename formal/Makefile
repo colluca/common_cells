@@ -37,14 +37,19 @@ FORMAL_FLIST := $(FORMAL_BUILDDIR)/formal.flist
 SPEC_IPS    := cc_lzc cc_heaviside cc_boxcar cc_onehot cc_popcount cc_binary_to_gray \
 	       cc_gray_to_binary cc_ecc_encode cc_ecc_decode cc_onehot_to_bin cc_stream_join \
 	       cc_stream_join_dynamic cc_stream_filter cc_stream_demux cc_stream_mux cc_read \
-	       cc_sub_per_hash cc_delta_counter cc_counter
+	       cc_sub_per_hash cc_delta_counter cc_counter cc_stream_fork cc_stream_fork_dynamic \
+	       cc_credit_counter cc_trip_counter cc_max_counter \
+	       cc_stream_throttle cc_serial_deglitch cc_majority_vote_filter cc_stream_downsizer \
+	       cc_stream_upsizer cc_lfsr cc_lfsr_8bit cc_lfsr_16bit cc_plru_tree cc_exp_backoff \
+	       cc_shift_register_gated cc_shift_register cc_stream_delay cc_rr_arb_tree \
+	       cc_stream_arbiter cc_cb_filter
 SPEC_CHECKS := $(addsuffix .check,$(SPEC_IPS))
 
 # The pulp-formal backend: yosys or jasper. pulp-formal skips the IPs a backend does not
 # check: yosys checks the combinational IPs only.
 BACKEND ?= yosys
 
-all: fifo.check counter.check fall_through_register.check \
+all: fifo.check fall_through_register.check \
 	cdc_reset_ctrlr_half.check cdc_reset_ctrlr_composed.check ecc.check spec_checks
 
 $(FORMAL_BUILDDIR):
@@ -58,14 +63,6 @@ $(FORMAL_FLIST): ../Bender.yml ../Bender.lock cc_cdc_reset_ctrlr_half_properties
 	cd .. && $(BENDER) script flist-plus -t formal -D ASSERTS_OVERRIDE_ON > formal/$@
 
 fifo.check: fifo.sby ../src/cc_fifo.sv cc_fifo_properties.sv
-	$(SBY) -f $<
-	touch $@
-
-# delta_counter.check: delta_counter.sby ../src/cc_delta_counter.sv cc_delta_counter_properties.sv
-#	$(SBY) -f $<
-#	touch $@
-
-counter.check: counter.sby ../src/cc_counter.sv ../src/cc_delta_counter.sv cc_counter_properties.sv
 	$(SBY) -f $<
 	touch $@
 
@@ -167,14 +164,12 @@ $(FORMAL_BUILDDIR)/ecc.check: ecc.sby ../src/cc_pkg.sv ../src/cc_ecc_encode.sv \
 	$(SBY) -f -d $(FORMAL_BUILDDIR)/ecc_cover $< cover
 	touch $@
 
-.PHONY: all clean pulp_formal_test spec_checks spec_manifest spec_review spec_status fifo.check counter.check fall_through_register.check \
+.PHONY: all clean pulp_formal_test spec_checks spec_manifest spec_review spec_status fifo.check fall_through_register.check \
 	cdc_reset_ctrlr_half.check cdc_reset_ctrlr_composed.check ecc.check $(SPEC_CHECKS) \
 	$(SPEC_REVIEWS)
 clean:
 	$(RM) $(FORMAL_BUILDDIR)
 	$(RM) fifo.check fifo/
-#	$(RM) -r delta_counter.check delta_counter/
-	$(RM) counter.check counter/
 	$(RM) fall_through_register.check fall_through_register/
 	$(RM) cdc_reset_ctrlr_half.check cdc_reset_ctrlr_half/
 	$(RM) cdc_reset_ctrlr_composed.check cdc_reset_ctrlr_composed/

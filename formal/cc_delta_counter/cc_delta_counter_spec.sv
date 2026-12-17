@@ -16,20 +16,22 @@
 /// compared in every cycle, from the reset in cycle 0 on.
 ///
 /// Behaviour, in order of priority:
-/// - `rst_ni` low (asynchronous): the count is 0, and no overflow is flagged.
-/// - `clr_i`: the count becomes 0, and the overflow flag is cleared.
+/// - `rst_ni` low (asynchronous): the count is `RstVal`, and no overflow is flagged.
+/// - `clr_i`: the count becomes `RstVal`, and the overflow flag is cleared.
 /// - `load_i`: the count becomes `d_i`, and the overflow flag is cleared.
 /// - `en_i`: the count goes up, or down if `down_i`, by `delta_i`.
 /// - Otherwise the count holds.
 ///
 /// `q_o` is the count modulo 2**Width. `overflow_o`:
 /// - `StickyOverflow == 0`: bit `Width` of the count kept modulo 2**(Width+1). It toggles
-///   each time `q_o` wraps around, and is cleared by a load, as `d_i` has `Width` bits.
+///   each time `q_o` wraps around, and is cleared by a reset, clear or load, as `RstVal` and
+///   `d_i` have `Width` bits.
 /// - `StickyOverflow == 1`: set once an enabled step has made `q_o` wrap around, up past its
 ///   maximum or down past 0, since the last reset, clear or load.
 module cc_delta_counter_spec #(
-  parameter int unsigned Width          = 4,
-  parameter bit          StickyOverflow = 1'b0
+  parameter int unsigned      Width          = 4,
+  parameter bit               StickyOverflow = 1'b0,
+  parameter logic [Width-1:0] RstVal         = '0
 ) (
   input  logic             clk_i,
   input  logic             rst_ni,
@@ -57,10 +59,10 @@ module cc_delta_counter_spec #(
 
   always_ff @(posedge clk_i or negedge rst_ni) begin
     if (!rst_ni) begin
-      count   <= '0;
+      count   <= {1'b0, RstVal};
       wrapped <= 1'b0;
     end else if (clr_i) begin
-      count   <= '0;
+      count   <= {1'b0, RstVal};
       wrapped <= 1'b0;
     end else if (load_i) begin
       count   <= {1'b0, d_i};

@@ -14,7 +14,9 @@
 
 module cc_delta_counter #(
     parameter int unsigned Width = 4,
-    parameter bit StickyOverflow = 1'b0
+    parameter bit StickyOverflow = 1'b0,
+    /// The count after reset or clear
+    parameter logic [Width-1:0] RstVal = '0
 )(
     input  logic             clk_i,   // Clock
     input  logic             rst_ni,  // Asynchronous reset active low
@@ -27,6 +29,8 @@ module cc_delta_counter #(
     output logic [Width-1:0] q_o,
     output logic             overflow_o
 );
+    localparam logic [Width:0] CounterRstVal = {1'b0, RstVal};
+
     logic [Width:0] counter_q, counter_d;
     if (StickyOverflow) begin : gen_sticky_overflow
         logic overflow_d, overflow_q;
@@ -66,5 +70,5 @@ module cc_delta_counter #(
         end
     end
 
-    `FFARNC(counter_q, counter_d, clr_i, '0, clk_i, rst_ni)
+    `FFARNC(counter_q, counter_d, clr_i, CounterRstVal, clk_i, rst_ni)
 endmodule

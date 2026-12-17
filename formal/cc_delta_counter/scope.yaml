@@ -3,7 +3,9 @@
 # Solderpad Hardware License, Version 0.51, see LICENSE for details.
 # SPDX-License-Identifier: SHL-0.51
 
+# RstVal takes values that fit every Width.
 fragment: sequential
 parameters:
   Width: {range: [1, 16]}
   StickyOverflow: [0, 1]
+  RstVal: [0, 1]

@@ -24,8 +24,8 @@ STATE_CELL_RE = re.compile(r'^\$_(.*DFF.*|.*DLATCH.*|SR_.*|FF_)$')
 def read_slang(flist, cfg, top, files=(), options=''):
     """`read_slang` command elaborating `top`, with the parameter values `cfg`, from the
     slang command file `flist` and the extra source `files`. The hierarchy is kept: every
-    instance becomes a module of its own, so that the properties a module states itself can
-    be told from those of the instances in it."""
+    instance becomes a module of its own, so that the properties inside an instance can be
+    told from those of the others."""
     return 'read_slang --std 1800-2017 --keep-hierarchy {} -F {} {} {} --top {}'.format(
         options, flist, _overrides(cfg), ' '.join(str(f) for f in files), top)
 

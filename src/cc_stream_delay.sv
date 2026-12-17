@@ -67,11 +67,11 @@ module cc_stream_delay #(
                         load = 1'b1;
                         state_d = Valid;
                         // Just one cycle delay
-                        if (FixedDelay == 1 || (StallRandom && counter_load == 1)) begin
+                        if (counter_load == 1) begin
                             state_d = Ready;
                         end
 
-                        if (StallRandom && counter_load == 0) begin
+                        if (counter_load == 0) begin
                             valid_o = 1'b1;
                             ready_o = ready_i;
                             if (ready_i) state_d = Idle;

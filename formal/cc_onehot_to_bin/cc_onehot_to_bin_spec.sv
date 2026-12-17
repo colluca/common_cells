@@ -8,6 +8,8 @@
 // CONDITIONS OF ANY KIND, either express or implied. See the License for the
 // specific language governing permissions and limitations under the License.
 
+`include "common_cells/assertions.svh"
+
 /// Canonical executable specification of `cc_onehot_to_bin`: `bin_o` is the index of the bit
 /// set in `onehot_i`, or 0 if none is.
 module cc_onehot_to_bin_spec #(
@@ -19,7 +21,7 @@ module cc_onehot_to_bin_spec #(
 );
 
   always_comb begin
-    at_most_one_bit_set: assume ($onehot0(onehot_i));
+    `ASSUME_I(at_most_one_bit_set, $onehot0(onehot_i))
   end
 
   always_comb begin

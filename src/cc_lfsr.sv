@@ -12,7 +12,7 @@
 // Date: 26.04.2019
 //
 // Description: This is a parametric LFSR with precomputed coefficients for
-// LFSR lengths from 4 to 64bit.
+// LFSR lengths from 4 to 64bit, in Galois or Fibonacci form.
 
 // Additional block cipher layers can be instantiated to non-linearly transform
 // the pseudo-random LFSR sequence at the output, and hence break the shifting
@@ -22,14 +22,20 @@
 `include "common_cells/assertions.svh"
 `include "common_cells/registers.svh"
 
-module cc_lfsr #(
+module cc_lfsr import cc_pkg::*; #(
   parameter int unsigned          LfsrWidth     = 64,   // [4,64]
   parameter int unsigned          OutWidth      = 8,    // [1,LfsrWidth]
   parameter logic [LfsrWidth-1:0] RstVal        = '1,   // [1,2^LfsrWidth-1]
   // 0: disabled, the present cipher uses 31, but just a few layers (1-3) are enough
   // to break linear shifting patterns
   parameter int unsigned          CipherLayers  = 0,
-  parameter bit                   CipherReg     = 1'b1  // additional output reg after cipher
+  parameter bit                   CipherReg     = 1'b1, // additional output reg after cipher
+  // Galois or Fibonacci form (see `lfsr_impl_e`). For the same mask, both have the
+  // same feedback polynomial, so both are maximal-length with the masks of `Masks`.
+  parameter lfsr_impl_e           Implementation = LFSR_GALOIS,
+  // Feedback mask, in the notation of `Masks` below; its MSB must be 1. In the Fibonacci form,
+  // the taps are the mask reversed. '0: the maximal-length mask of `Masks`.
+  parameter logic [LfsrWidth-1:0] Mask           = '0
 ) (
   input  logic                 clk_i,  // Clock
   input  logic                 rst_ni, // Asynchronous reset active low
@@ -236,9 +242,19 @@ endfunction : perm_layer
 // lfsr
 ////////////////////////////////////////////////////////////////////////
 
-logic [LfsrWidth-1:0] lfsr_d, lfsr_q;
-assign lfsr_d =
-  (en_i) ? (lfsr_q>>1) ^ ({LfsrWidth{lfsr_q[0]}} & Masks[LfsrWidth][LfsrWidth-1:0]) : lfsr_q;
+localparam logic [LfsrWidth-1:0] FbMask = (Mask != '0) ? Mask : Masks[LfsrWidth][LfsrWidth-1:0];
+localparam logic [LfsrWidth-1:0] Taps   = {<<{FbMask}};
+
+logic [LfsrWidth-1:0] lfsr_d, lfsr_q, lfsr_next;
+case (Implementation)
+  LFSR_GALOIS: begin : g_galois
+    assign lfsr_next = (lfsr_q>>1) ^ ({LfsrWidth{lfsr_q[0]}} & FbMask);
+  end
+  LFSR_FIBONACCI: begin : g_fibonacci
+    assign lfsr_next = {^(lfsr_q & Taps), lfsr_q[LfsrWidth-1:1]};
+  end
+endcase
+assign lfsr_d = (en_i) ? lfsr_next : lfsr_q;
 
 `FFARNC(lfsr_q, lfsr_d, clr_i, LfsrWidth'(RstVal), clk_i, rst_ni)
 
@@ -287,7 +303,7 @@ end
 `ASSERT_INIT(rstval_0, RstVal > unsigned'(0), "RstVal must be nonzero.")
 `ASSERT_INIT(lfsrwidth_invalid, (LfsrWidth >= $low(Masks)) && (LfsrWidth <= $high(Masks)),
              "Unsupported LfsrWidth.")
-`ASSERT_INIT(mask_invalid, Masks[LfsrWidth][LfsrWidth-1],
+`ASSERT_INIT(mask_invalid, FbMask[LfsrWidth-1],
              "LFSR mask is not correct. The MSB must be 1.")
 `ASSERT_INIT(cipherlayers_invalid, (CipherLayers > 0) && (LfsrWidth == 64) || (CipherLayers == 0),
              "Use additional cipher layers only in conjunction with an LFSR width of 64 bit.")

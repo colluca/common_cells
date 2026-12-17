@@ -10,11 +10,12 @@ model its role. The theorem of a model is that, under the assumptions that remai
 assertion that remains holds; or, for a cover, that some input satisfies them. A backend reads
 the sources and the top, applies the roles in order, and proves the theorem.
 
-The roles follow one rule. The assumptions of the spec module itself are the domain. Any
-other assumption, of an instance inside the spec or the DUT, is a requirement on the design
-around it, so it becomes an assertion: no internal domain is ever assumed. A role selects
-properties by the instance that states them: `own` those it states itself, `inner` those of
-the instances inside it, `all` both; the instance '' is the top.
+The roles follow one rule. The assumptions in the spec, including those of the instances
+inside it, are the domain. The assumptions of a DUT that is not its own spec are requirements
+on the design around them, so they become assertions. An RTL-as-spec DUT is its own spec, so
+all of its assumptions are its domain. A role selects
+the properties inside an instance: those it states and those of the instances inside it; the
+instance '' is the whole top.
 
 Each signal of a top starts with a prefix for its role, so names cannot clash: `in_` for the
 inputs of the DUT, `out_` for its outputs, `dut_` and `spec_` for the outputs of the DUT and of
@@ -51,12 +52,11 @@ class ModelError(Exception):
 
 @dataclasses.dataclass(frozen=True)
 class Role:
-    """Turn the properties of `flavor` that `instance` states (`which`: own, inner or all)
-    into assertions (`to_assert`), into assumptions (`to_assume`), or drop them (`remove`)."""
+    """Turn the properties of `flavor` inside `instance` into assertions (`to_assert`), into
+    assumptions (`to_assume`), or drop them (`remove`)."""
     action: str
     flavor: str
     instance: str
-    which: str
 
 
 @dataclasses.dataclass
@@ -69,10 +69,9 @@ class Model:
     proven: str      # the theorem, if every target is proven (or covered)
     failed: str      # what a refuted target shows
     cover: bool = False   # the target is the cover of the top, not the remaining assertions
-    binds: bool = False   # read with the bind statements of the specs of the DUT's submodules
     strip: str = ''       # prefix of the property names that results leave out
-    independent: tuple = ()  # (instance, prefix): its own assumptions read no signal of the
-                             # top that starts with prefix
+    independent: tuple = ()  # (instance, prefix): its assumptions read no signal of the top
+                             # that starts with prefix
 
 
 def build(job, design, name):
@@ -135,8 +134,8 @@ def _wires(prefix, outs):
 
 
 # The Property of an assertion, or of a cover, that a top module states.
-_ASSERT = Property('assert', False, 'AlwaysComb', True)
-_COVER = Property('cover', False, 'AlwaysComb', True)
+_ASSERT = Property('assert', False, 'AlwaysComb')
+_COVER = Property('cover', False, 'AlwaysComb')
 
 
 # The properties the roles leave as targets -----------------------------------------------
@@ -148,16 +147,8 @@ def _targets(roles, instances, top):
     props += [[inst, p.flavor, p] for inst, ps in instances.items() for p in ps]
 
     def selected(entry, role):
-        inst, flavor, p = entry
-        if flavor != role.flavor:
-            return False
-        if role.instance == '':
-            own = inst == ''
-        elif inst == role.instance:
-            own = p.own
-        else:
-            return False
-        return role.which == 'all' or (role.which == 'own') == own
+        inst, flavor, _ = entry
+        return flavor == role.flavor and role.instance in ('', inst)
 
     for role in roles:
         if role.action == 'remove':
@@ -225,10 +216,8 @@ class _Builder:
         return self._model(
             'domain_determinism', 'Two copies of the spec on the same inputs.',
             self._spec_inputs(), self._two_copies(), [], [
-                Role('remove', 'assert', '', 'all'),
-                Role('remove', 'assume', 'i_a', 'inner'),
-                Role('remove', 'assume', 'i_b', 'inner'),
-                Role('to_assert', 'assume', 'i_b', 'own')], self._copies('i_a', 'i_b'),
+                Role('remove', 'assert', ''),
+                Role('to_assert', 'assume', 'i_b')], self._copies('i_a', 'i_b'),
             'the domain of the spec does not depend on undefined bits' + sequential,
             'the domain of the spec depends on undefined bits' + sequential)
 
@@ -247,16 +236,15 @@ class _Builder:
         return self._model(
             'determinism', 'Two copies of the spec on the same inputs.',
             self._spec_inputs(), body, top, [
-                Role('to_assume', 'assert', 'i_a', 'all'),
-                Role('to_assert', 'assume', 'i_b', 'inner')], self._copies('i_a', 'i_b'),
+                Role('to_assume', 'assert', 'i_a')], self._copies('i_a', 'i_b'),
             'within the domain, the outputs and properties of the spec do not depend on '
             'undefined bits' + sequential,
             'some output or property of the spec is undefined for some input in its domain' +
             ('' if self.combinational else ', or depends on the initial state'))
 
     def domain(self):
-        """Some input is in the domain: a cover of the assumptions of the spec module itself,
-        in cycle 0 for a sequential spec, when reset is asserted. The assumptions of a
+        """Some input is in the domain: a cover of the assumptions of the spec, in cycle 0
+        for a sequential spec, when reset is asserted. The assumptions of a
         property spec must not read the outputs of the DUT, which would make them constrain
         the DUT instead of its inputs."""
         props = self.kind == 'properties'
@@ -265,9 +253,7 @@ class _Builder:
             _wires('a_', self.spec_outs) + [
                 self._spec_copy('i_spec', 'a_'),
                 "  always_comb pf_domain_not_empty: cover (1'b1);"],
-            [_COVER], [
-                Role('remove', 'assert', '', 'all'),
-                Role('remove', 'assume', 'i_spec', 'inner')], self._copies('i_spec'),
+            [_COVER], [Role('remove', 'assert', '')], self._copies('i_spec'),
             'some input satisfies the assumptions of the spec' +
             (', which depend on inputs of the DUT only' if props else ''),
             'no input satisfies the assumptions of the spec: its domain is empty',
@@ -291,8 +277,8 @@ class _Builder:
             [copy('i_a', 'a_'), copy('i_b', 'b_'),
              '  always_comb pf_unique: assert ({} == {});'.format(cat('a_'), cat('b_'))],
             [_ASSERT], [
-                Role('to_assume', 'assert', 'i_a', 'all'),
-                Role('to_assume', 'assert', 'i_b', 'all')], self._copies('i_a', 'i_b'),
+                Role('to_assume', 'assert', 'i_a'),
+                Role('to_assume', 'assert', 'i_b')], self._copies('i_a', 'i_b'),
             'at most one output satisfies the spec for every input in the domain',
             'counterexample found: two different outputs satisfy the spec for the same input')
 
@@ -328,9 +314,8 @@ class _Builder:
                 top.append(_ASSERT)
         roles = [
             # The DUT behaves as without its properties, which composition proves.
-            Role('remove', 'assert', 'i_dut', 'all'),
-            Role('remove', 'assume', 'i_dut', 'all'),
-            Role('to_assert', 'assume', 'i_spec', 'inner')]
+            Role('remove', 'assert', 'i_dut'),
+            Role('remove', 'assume', 'i_dut')]
         if props:
             texts = ('the spec holds for the outputs of the DUT on every input in the domain',
                      'counterexample found: the spec does not hold for the outputs of the DUT')
@@ -339,13 +324,13 @@ class _Builder:
                      'counterexample found')
         return self._model('conformance', 'The DUT and its spec.',
                            [('in_' + n, w) for n, w in ins], body, top, roles,
-                           self._pair_instances(), *texts, binds=True)
+                           self._pair_instances(), *texts)
 
     def composition(self):
-        """On every input in the domain, every property inside the DUT holds: the
-        assumptions of the specs bound to its submodules, and of any submodule or RTL inside
-        it, and every assertion there. The domain is that of the spec, or of the DUT if it is
-        its own spec."""
+        """On every input in the domain, every property inside the DUT holds: every assertion
+        there, and, unless the DUT is its own spec, every assumption, of its RTL, of the
+        submodules inside it and of the specs bound to them. The domain is that of the spec,
+        or, for an RTL-as-spec DUT, all of its assumptions."""
         texts = ('every property inside the DUT holds on every input in the domain',
                  'counterexample found: a property inside the DUT does not hold')
         if self.kind == 'rtl':
@@ -356,15 +341,13 @@ class _Builder:
                 _wires('dut_', outs) + [_instance(self.dut, self.cfg, 'i_dut',
                                                   [(n, 'in_' + n) for n, _ in ins] +
                                                   [(n, 'dut_' + n) for n, _ in outs])],
-                [], [Role('to_assert', 'assume', 'i_dut', 'inner')],
-                {'i_dut': self.design.dut.properties}, *texts, binds=True, strip='i_dut.')
+                [], [], {'i_dut': self.design.dut.properties}, *texts, strip='i_dut.')
         ins, outs, body = self._pair('spec_')
         return self._model(
             'composition', 'The DUT and its spec.', [('in_' + n, w) for n, w in ins], body,
             [], [
                 # The DUT is not its own spec: all of its assumptions become assertions. The
                 # spec only brings its domain.
-                Role('to_assert', 'assume', 'i_dut', 'all'),
-                Role('remove', 'assert', 'i_spec', 'all'),
-                Role('remove', 'assume', 'i_spec', 'inner')],
-            self._pair_instances(), *texts, binds=True)
+                Role('to_assert', 'assume', 'i_dut'),
+                Role('remove', 'assert', 'i_spec')],
+            self._pair_instances(), *texts)

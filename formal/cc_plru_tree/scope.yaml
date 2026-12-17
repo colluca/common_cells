@@ -1,0 +1,9 @@
+# yaml-language-server: $schema=../pulp-formal/src/pulp_formal/scope.schema.json
+# Copyright 2026 ETH Zurich and University of Bologna.
+# Solderpad Hardware License, Version 0.51, see LICENSE for details.
+# SPDX-License-Identifier: SHL-0.51
+
+# Entries is a power of two, at least 2.
+fragment: sequential
+parameters:
+  Entries: [2, 4, 8, 16, 32, 64]
