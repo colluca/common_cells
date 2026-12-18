@@ -14,12 +14,15 @@
 // Description: 8-bit LFSR
 
 `include "common_cells/assertions.svh"
-`include "common_cells/registers.svh"
 
-/// 8 bit Linear Feedback Shift register
+/// 8-bit linear feedback shift register, choosing a refill way.
+///
+/// A Fibonacci LFSR with XNOR feedback from taps {7, 3, 2, 1}, shifting left. It is `cc_lfsr`
+/// with the state bit-reversed and inverted, so the XNOR LFSR's lockup state, all-ones, is
+/// `cc_lfsr`'s all-zero state, and Seed must not be all-ones.
 module cc_lfsr_8bit #(
-  parameter logic        [7:0] Seed  = 8'b0,
-  parameter int unsigned       Width = 8
+  parameter logic [7:0] Seed  = '0,
+  parameter int unsigned Width = 8
 ) (
   input  logic                     clk_i,  // Clock
   input  logic                     rst_ni, // Asynchronous reset active low
@@ -30,25 +33,32 @@ module cc_lfsr_8bit #(
 );
 
   localparam int unsigned LogWidth = $clog2(Width);
+  localparam logic [7:0] RstVal = {<<{~Seed}};
 
-  logic [7:0] shift_d, shift_q;
+  logic [7:0] lfsr, state;
+
+  cc_lfsr #(
+    .LfsrWidth     (8),
+    .OutWidth      (8),
+    .RstVal        (RstVal),
+    .CipherLayers  (0),
+    .Implementation(cc_pkg::LFSR_FIBONACCI),
+    .Mask          (8'h8E)
+  ) i_cc_lfsr (
+    .clk_i,
+    .rst_ni,
+    .clr_i,
+    .en_i,
+    .out_o(lfsr)
+  );
+
+  assign state = {<<{~lfsr}};
 
   always_comb begin
-
-    automatic logic shift_in;
-    shift_in = !(shift_q[7] ^ shift_q[3] ^ shift_q[2] ^ shift_q[1]);
-
-    shift_d = shift_q;
-
-    if (en_i) shift_d = {shift_q[6:0], shift_in};
-
-    // output assignment
-    refill_way_oh_o = 'b0;
-    refill_way_oh_o[shift_q[LogWidth - 1:0]] = 1'b1;
-    refill_way_bin_o = shift_q;
+    refill_way_oh_o = '0;
+    refill_way_oh_o[state[LogWidth-1:0]] = 1'b1;
+    refill_way_bin_o = state;
   end
-
-  `FFARNC(shift_q, shift_d, clr_i, Seed, clk_i, rst_ni)
 
 `ifndef COMMON_CELLS_ASSERTS_OFF
   `ASSERT_INIT(width_gt_8, Width <= 8, "Width needs to be less than 8 because of the 8-bit LFSR")

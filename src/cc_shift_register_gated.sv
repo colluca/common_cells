@@ -9,6 +9,8 @@
 // specific language governing permissions and limitations under the License.
 //
 // Description: A Simple shift register with ICG for arbitrary depth and types.
+// Delays `valid_i` and `data_i` by `Depth` cycles. A stage only loads data when
+// its valid bit is set, so `data_o` is only meaningful while `valid_o` is set.
 
 `include "common_cells/registers.svh"
 

@@ -7,15 +7,37 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 ## [Unreleased]
 ### Added
 - `cc_stream_downsizer`, `cc_stream_upsizer`: Add ready/valid stream width converters
-- `formal`: Add pulp-formal (`formal/pulp-formal`), a Python package with a fail-closed runner that checks an IP against a canonical spec and reports exactly what was proven, with adversarial pytest tests
-- `cc_boxcar`, `cc_onehot`, `cc_popcount`, `cc_binary_to_gray`, `cc_gray_to_binary`: Add canonical executable specs (`formal/cc_<ip>/`), checked by pulp-formal
+- `formal`: Add pulp-formal (`formal/pulp-formal`), a Python package with a fail-closed runner that checks an IP against a canonical spec, an executable model or a complete set of properties, and reports exactly what was proven. A spec may leave bits of an output unspecified with a care mask, an output `<out>_care`. `make -C formal spec_status` shows the status of every IP.
+- `cc_boxcar`, `cc_onehot`, `cc_popcount`, `cc_binary_to_gray`, `cc_ecc_encode`, `cc_stream_join_dynamic`: Add canonical executable specs (`formal/cc_<ip>/`), checked by pulp-formal
+- `cc_stream_join`, `cc_stream_filter`: The RTL is the canonical spec (`formal/cc_<ip>/`)
+- `cc_gray_to_binary`: Add a canonical property spec (`formal/cc_gray_to_binary/`), the inverse of `cc_binary_to_gray`, checked by pulp-formal
+- `cc_delta_counter`, `cc_counter`: Add the `RstVal` parameter, the count after reset or clear (default 0)
+- `cc_stream_fork`, `cc_stream_fork_dynamic`, `cc_credit_counter`, `cc_trip_counter`, `cc_max_counter`, `cc_stream_throttle`, `cc_serial_deglitch`, `cc_majority_vote_filter`, `cc_stream_downsizer`, `cc_stream_upsizer`, `cc_lfsr`, `cc_lfsr_8bit`, `cc_lfsr_16bit`, `cc_exp_backoff`, `cc_shift_register`, `cc_shift_register_gated`, `cc_stream_delay`, `cc_stream_arbiter`, `cc_cb_filter`, `cc_stream_fifo`, `cc_fall_through_register`, `cc_spill_register`, `cc_stream_register`: The RTL is the canonical spec (`formal/cc_<ip>/`)
+- `cc_lfsr`: Add the `Implementation` parameter (`cc_pkg::lfsr_impl_e`), for the Fibonacci form of the LFSR (default: Galois), and the `Mask` parameter, for a feedback mask other than the precomputed one
+- `cc_plru_tree`: Add a canonical executable spec (`formal/cc_plru_tree/`), checked by pulp-formal
+- `cc_rr_arb_tree`: Add a canonical executable spec (`formal/cc_rr_arb_tree/`), checked by pulp-formal
+- `cc_fifo`, `cc_spill_register_flushable`: Add canonical executable specs (`formal/cc_<ip>/`), queues whose data is cared only while they hold some, checked by pulp-formal
+- `assertions.svh`: Add `ASSERT_INIT_MULTIPLE`, which checks in an `initial` block that one value is an integer multiple of another
 
 ### Changed
 - `cc_lzc`: Replace the formal properties with a canonical executable spec (`formal/cc_lzc/`), checked by pulp-formal
 - `cc_heaviside`: Replace the formal properties with a canonical executable spec (`formal/cc_heaviside/`), checked by pulp-formal
+- `cc_counter`: Replace the formal properties (`cc_counter_properties`, and the deprecated `counter_properties`) with pulp-formal's checks of `cc_counter` and `cc_delta_counter` (`formal/cc_<ip>/`)
+- `cc_stream_throttle`, `cc_serial_deglitch`, `cc_credit_counter`, `cc_exp_backoff`: Count with `cc_counter` instead of an own counter; pulp-formal proved the new implementations equivalent to the old ones
+- `cc_exp_backoff`: Generate its random values with `cc_lfsr` instead of an own LFSR, with the same sequence; pulp-formal proved the new implementation equivalent to the old one
+- `cc_lfsr_8bit`, `cc_lfsr_16bit`: Wrap `cc_lfsr` instead of an own LFSR, with the same sequence; pulp-formal proved the new implementations equivalent to the old ones. An all-ones `Seed`, the lockup state, now fails `cc_lfsr`'s assertions
+- `cc_credit_counter`, `cc_trip_counter`, `cc_fifo`, `cc_spill_register_flushable`: State the requirements on their inputs as assumptions instead of assertions
+- `cc_fifo`, `cc_fall_through_register`: Replace the formal properties, which needed the commercial Yosys, with pulp-formal's checks (`formal/cc_<ip>/`)
+- `cc_stream_fork`, `cc_stream_fork_dynamic`: `cc_stream_fork` wraps `cc_stream_fork_dynamic` with every output selected, instead of the reverse; pulp-formal proved both equivalent to their old implementations
+- `cc_stream_throttle`: State as an assumption that every response answers a pending request
+- `cc_plru_tree`: `Entries == 1` now fails a parameter check
+- `cc_stream_arbiter`: Import `cc_pkg` in the module header, so `ArbMode` can be overridden by the enum name alone when the arbiter is the top module, as pulp-formal does
 
 ### Fixed
+- `cc_exp_backoff`: Elaborate with `MaxExp == 1`, which selected a reversed range of the mask
+- `cc_stream_throttle`: A credit of 0 now blocks all requests, instead of letting them all through
 - `cc_lzc`: Document the `cnt_o` value for an all-zero input when `Width == 1`
+- `cc_stream_delay`: With `StallRandom` set, `FixedDelay == 1` no longer overrides the random delay (a delay of 1 was forced for every transfer); `FixedDelay` is ignored when `StallRandom` is set
 
 ## 2.0.0-beta.3 - 2026-07-29
 ### Added

@@ -1,0 +1,11 @@
+# Copyright 2026 ETH Zurich and University of Bologna.
+# Solderpad Hardware License, Version 0.51, see LICENSE for details.
+# SPDX-License-Identifier: SHL-0.51
+#
+# Scope of the fixture_fifo test fixture: a sequential IP whose spec has a care mask and a
+# domain on its own state.
+
+fragment: sequential
+parameters:
+  Depth: {range: [1, 3]}
+  DataWidth: [2]

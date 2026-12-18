@@ -72,7 +72,6 @@ module cc_stream_upsizer #(
     `FF(data_q, data_d, '0, clk_i, rst_ni)
   end
 
-  `ASSERT_INIT(WidthRatio, (WideWidth % NarrowWidth == 0),
-               "WideWidth must be an integer multiple of NarrowWidth")
+  `ASSERT_INIT_MULTIPLE(WidthRatio, WideWidth, NarrowWidth)
 
 endmodule : cc_stream_upsizer

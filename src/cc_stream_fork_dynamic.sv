@@ -12,6 +12,7 @@
 // - Andreas Kurth <akurth@iis.ee.ethz.ch>
 
 `include "common_cells/assertions.svh"
+`include "common_cells/registers.svh"
 
 /// Dynamic stream fork: Connects the input stream (ready-valid) handshake to a combination of output
 /// stream handshake.  The combination is determined dynamically through another stream, which
@@ -47,50 +48,30 @@ module cc_stream_fork_dynamic #(
   input  logic [NumOup-1:0] ready_i
 );
 
-  logic              int_inp_valid, int_inp_ready;
-  logic [NumOup-1:0] int_oup_valid, int_oup_ready;
+  // The outputs that have taken the current item.
+  logic [NumOup-1:0] taken_d, taken_q;
+  logic              offered;
 
-  // Output handshaking
-  for (genvar i = 0; i < NumOup; i++) begin : gen_oups
-    always_comb begin
-      valid_o[i]       = 1'b0;
-      int_oup_ready[i] = 1'b0;
-      if (sel_valid_i) begin
-        if (sel_i[i]) begin
-          valid_o[i]       = int_oup_valid[i];
-          int_oup_ready[i] = ready_i[i];
-        end else begin
-          int_oup_ready[i] = 1'b1;
-        end
-      end
-    end
-  end
+  // An item is offered while the input stream and the selection stream are both valid.
+  assign offered = valid_i & sel_valid_i;
 
-  // Input handshaking
-  always_comb begin
-    int_inp_valid = 1'b0;
-    ready_o       = 1'b0;
-    sel_ready_o   = 1'b0;
-    if (sel_valid_i) begin
-      int_inp_valid = valid_i;
-      ready_o       = int_inp_ready;
-      sel_ready_o   = int_inp_ready;
-    end
-  end
+  // A selected output is valid until it has taken the item.
+  assign valid_o = {NumOup{offered}} & sel_i & ~taken_q;
 
-  cc_stream_fork #(
-    .NumOup  ( NumOup )
-  ) i_fork (
-    .clk_i,
-    .rst_ni,
-    .clr_i,
-    .valid_i ( int_inp_valid ),
-    .ready_o ( int_inp_ready ),
-    .valid_o ( int_oup_valid ),
-    .ready_i ( int_oup_ready )
-  );
+  // The input and the selection complete together, once every output has taken the item or takes
+  // it in this cycle.
+  assign ready_o     = offered & (&(taken_q | ~sel_i | ready_i));
+  assign sel_ready_o = ready_o;
+
+  // An output that is not selected takes the item at once, without a handshake.
+  assign taken_d = ready_o ? '0 : taken_q | ({NumOup{offered}} & (~sel_i | ready_i));
+
+  `FFARNC(taken_q, taken_d, clr_i, '0, clk_i, rst_ni)
 
 `ifndef COMMON_CELLS_ASSERTS_OFF
   `ASSERT_INIT(n_oup_0, NumOup >= 1, "NumOup must be at least 1!")
+
+  `ASSUME_STABLE(ValidStable, offered, ready_o, offered)
+  `ASSUME_STABLE(SelStable, offered, ready_o, sel_i)
 `endif
 endmodule

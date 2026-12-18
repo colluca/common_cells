@@ -118,6 +118,7 @@ module cc_plru_tree #(
 
 `ifndef COMMON_CELLS_ASSERTS_OFF
     `ASSERT_INIT(entries_not_power_of_2, Entries == 2**LogEntries, "Entries must be a power of two")
+    `ASSERT_INIT(entries_lt_2, Entries >= 2, "Entries must be at least 2")
 
     `ASSERT(output_onehot, $onehot0(plru_o), clk_i, !rst_ni,
             "More than one bit set in PLRU output.")

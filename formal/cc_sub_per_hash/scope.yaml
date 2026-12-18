@@ -1,0 +1,12 @@
+# yaml-language-server: $schema=../pulp-formal/src/pulp_formal/scope.schema.json
+# Copyright 2026 ETH Zurich and University of Bologna.
+# Solderpad Hardware License, Version 0.51, see LICENSE for details.
+# SPDX-License-Identifier: SHL-0.51
+
+# The hash is defined by how the RTL computes it, so a separate spec would only restate it.
+# HashWidth must not exceed InpWidth. The keys keep their default values.
+spec_kind: rtl
+parameters:
+  InpWidth: {range: [5, 16]}
+  HashWidth: {range: [1, 5]}
+  NoRounds: {range: [1, 3]}

@@ -11,7 +11,7 @@
 `include "common_cells/assertions.svh"
 
 /// Stream multiplexer: connects the output to one of `NumInp` data streams with valid-ready
-/// handshaking.
+/// handshaking. `inp_sel_i` must select an existing input, i.e. be less than `NumInp`.
 
 module cc_stream_mux #(
   parameter type         data_t = logic, // Vivado requires a default value for type parameters.
@@ -39,6 +39,10 @@ module cc_stream_mux #(
 
 `ifndef COMMON_CELLS_ASSERTS_OFF
   `ASSERT_INIT(n_inp_0, NumInp >= 1, "The number of inputs must be at least 1!")
+  // The selected input must exist: otherwise the output, including its valid, is undefined.
+  always_comb begin
+    `ASSUME_I(existing_input, inp_sel_i < NumInp, "The selected input does not exist!")
+  end
 `endif
 
 endmodule

@@ -37,8 +37,8 @@
 // function between increment and bound inputs and the output induction
 // variable sequence. For example, the {0 2 4 6} sequence could be obtained by
 // setting `j_incr` to 2 and `j_bound` to either 6 or 7. With this constraint,
-// only the prior is valid, and the latter will trigger the
-// `CounterExceedsBound` assertion.
+// only the prior is valid, and the latter violates the
+// `CounterExceedsBound` assumption.
 //
 // To track the induction variable of a loop with increment `incr` and `N`
 // iterations, set `delta_i` to `incr` and `bound_i` to `(N-1)*incr`.
@@ -77,13 +77,14 @@ module cc_trip_counter #(
     assign last_o = (q_o == bound_i);
     assign trip_o = last_o && en_i;
 
+    // A requirement on the inputs: the counter never steps past `bound_i`.
     // Only flag a real overshoot, i.e. incrementing past `bound_i` without landing on it exactly.
     // On the trip cycle itself (`last_o`), `q_o` already equals `bound_i` and `en_i` is expected to
     // be high, so `q_o + delta_i` legitimately exceeds `bound_i` there without indicating a bug.
     // We also exclude cycles where `clr_i` is asserted, and zero-extend the addends before summing
     // them, since `q_o`, `delta_i` and `bound_i` share the same width and could otherwise overflow
     // back to a value below `bound_i`, masking a real overrun.
-    `ASSERT(CounterExceedsBound, !(en_i && !last_o && !clr_i &&
+    `ASSUME(CounterExceedsBound, !(en_i && !last_o && !clr_i &&
       ({1'b0, q_o} + {1'b0, delta_i}) > {1'b0, bound_i}))
 
 endmodule

@@ -13,7 +13,7 @@
 // asserted, `oup_data_o` remains invariant until the output handshake has occurred.  The
 // arbitration scheme is fair round-robin tree, see `cc_rr_arb_tree` for details.
 
-module cc_stream_arbiter #(
+module cc_stream_arbiter import cc_pkg::*; #(
     parameter type               data_t  = logic, // Vivado requires a default value.
     parameter int unsigned       NumInp  = 1,     // Synopsys DC requires a default value.
     parameter cc_pkg::arb_mode_e ArbMode = cc_pkg::ARB_RR

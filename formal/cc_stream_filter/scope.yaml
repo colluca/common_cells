@@ -1,0 +1,8 @@
+# yaml-language-server: $schema=../pulp-formal/src/pulp_formal/scope.schema.json
+# Copyright 2026 ETH Zurich and University of Bologna.
+# Solderpad Hardware License, Version 0.51, see LICENSE for details.
+# SPDX-License-Identifier: SHL-0.51
+
+# Two assignments, which a separate spec would only restate. cc_stream_filter has no
+# parameters.
+spec_kind: rtl
