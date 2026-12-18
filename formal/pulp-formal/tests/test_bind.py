@@ -12,13 +12,32 @@ from pulp_formal import bind, slang
 
 def test_bind_statements():
     text = bind.source([
-        bind.Binding('child', 'child_spec', 'properties', ('N', 'data_t'), ('a_i',)),
+        bind.Binding('child', 'child_spec', 'properties', ('N',), ('a_i',), (('data_t', 'a_i'),)),
         bind.Binding('leaf', 'leaf_spec', 'executable', (), ('a_i', 'b_i')),
     ])
     assert text.splitlines()[1:] == [
-        'bind child child_spec #(.N(N), .data_t(data_t)) i_pf_spec (.*);',
+        'bind child child_spec #(.N(N), .data_t(type(a_i))) i_pf_spec (.a_i(a_i));',
         'bind leaf leaf_spec i_pf_spec (.a_i(a_i), .b_i(b_i));',
     ]
+
+
+def test_type_parameter_is_forwarded_as_the_type_of_a_port():
+    spec = slang.Instance('x_spec', {'a_i': 'In', 'd_i': 'In', 'd_o': 'Out'}, ['data_t'], [],
+                          type_params=['data_t'],
+                          port_types={'a_i': 'logic', 'd_i': 'logic[1:0][3:0]',
+                                      'd_o': '94 x_spec.data_t'})
+    assert bind.typed_port(spec, 'data_t', ['a_i', 'd_i', 'd_o']) == 'd_o'
+    # A type parameter that no port is declared with cannot be forwarded.
+    with pytest.raises(bind.BindError, match='no port of type data_t'):
+        bind.typed_port(spec, 'data_t', ['a_i', 'd_i'])
+
+
+def test_kind_of_a_bound_spec():
+    # A property spec may have care masks of the outputs of the instance, its inputs.
+    assert bind.kind(('a_i', 'z_o'), []) == 'properties'
+    assert bind.kind(('a_i', 'z_o'), ['z_o_care']) == 'properties'
+    assert bind.kind(('a_i',), ['z_o']) == 'executable'
+    assert bind.kind(('a_i',), ['z_o', 'z_o_care']) == 'executable'
 
 
 def test_sources_of_a_file_list(tmp_path):
@@ -46,7 +65,7 @@ def test_instances_in_the_ast():
                 'body': {'definition': '1 ' + definition, 'members': members}}
 
     leaf = instance('i_leaf', 'leaf', [
-        {'kind': 'Port', 'name': 'a_i', 'direction': 'In'},
+        {'kind': 'Port', 'name': 'a_i', 'direction': 'In', 'type': '7 leaf.data_t'},
         {'kind': 'Parameter', 'name': 'N', 'isLocal': False},
         {'kind': 'Parameter', 'name': 'M', 'isLocal': True},
         {'kind': 'TypeParameter', 'name': 'data_t', 'isLocal': False}])
@@ -60,3 +79,4 @@ def test_instances_in_the_ast():
     assert [i.definition for i in found.descendants()] == ['leaf', 'leaf']
     child = found.instances[0]
     assert (child.ports, child.params) == ({'a_i': 'In'}, ['N', 'data_t'])
+    assert (child.type_params, child.port_types) == (['data_t'], {'a_i': '7 leaf.data_t'})

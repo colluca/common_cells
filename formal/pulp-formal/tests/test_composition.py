@@ -45,7 +45,8 @@ def test_composed_design_is_verified(pick):
     assert statuses(report, 'composition') == dict.fromkeys(WIDTHS, PROVEN)
     assert 'fixture_pick_spec (properties) to fixture_pick' in detail(report, 'composition', 2)
     binds = (pick.builddir / 'fixture_pick_pair' / 'Width-2' / 'bind' / bind.SOURCE)
-    assert ('bind fixture_pick fixture_pick_spec #(.Width(Width)) i_pf_spec (.*);'
+    assert ('bind fixture_pick fixture_pick_spec #(.Width(Width)) i_pf_spec '
+            '(.d_i(d_i), .sel_i(sel_i), .z_o(z_o));'
             in binds.read_text())
 
 

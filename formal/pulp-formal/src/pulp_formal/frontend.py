@@ -145,19 +145,44 @@ def expected_spec_ports(dut_ports, kind):
     return {n: ('input', w) for n, (_, w) in dut_ports.items()}
 
 
+# The suffix of the care mask of an output.
+CARE = '_care'
+
+
+def care_ports(dut_ports):
+    """The care masks that a spec may have, {name: (direction, width)}: for each output `o`
+    of the DUT, an output `o_care` as wide, unless the DUT has a port of that name."""
+    return {n + CARE: ('output', w) for n, (d, w) in dut_ports.items()
+            if d == 'output' and n + CARE not in dut_ports}
+
+
+def cares(dut_ports, spec_ports, kind):
+    """{output of the DUT: its care mask}, for the care masks that the spec has. An
+    RTL-as-spec DUT has none: its outputs are its own."""
+    if kind == 'rtl':
+        return {}
+    return {c[:-len(CARE)]: c for c in care_ports(dut_ports) if c in spec_ports}
+
+
 def interface(dut, spec, kind, ev):
     """The ports of the spec, with their directions and widths, are exactly those that the
-    particular kind of spec requires for this DUT (see `expected_spec_ports`)."""
+    particular kind of spec requires for this DUT (see `expected_spec_ports`), and care masks
+    of its outputs (see `care_ports`)."""
     if kind == 'properties' and not any(d == 'output' for d, _ in dut.ports.values()):
         return {'status': FAILED, 'evidence': ev, 'detail': 'the DUT has no outputs'}
     expected = expected_spec_ports(dut.ports, kind)
-    if spec.ports == expected:
+    allowed = care_ports(dut.ports)
+    masks = sorted(n for n in spec.ports if n not in expected and spec.ports[n] == allowed.get(n))
+    got = {n: p for n, p in spec.ports.items() if n not in masks}
+    if got == expected:
         ports = {n: '{} {}'.format(d, w) for n, (d, w) in sorted(dut.ports.items())}
-        return {'status': PROVEN, 'detail': 'ports {}'.format(ports), 'evidence': ev}
-    diff = sorted(set(expected.items()) ^ set(spec.ports.items()))
+        return {'status': PROVEN, 'evidence': ev, 'detail': 'ports {}{}'.format(
+            ports, '; care masks {}'.format(masks) if masks else '')}
+    diff = sorted(set(expected.items()) ^ set(got.items()))
     return {'status': FAILED, 'evidence': ev,
-            'detail': 'spec ports {} differ from the {} ports {} required by DUT ports {}; '
-                      'mismatching: {}'.format(spec.ports, kind, expected, dut.ports, diff)}
+            'detail': 'spec ports {} differ from the {} ports {} required by DUT ports {}, '
+                      'with care masks {} allowed; mismatching: {}'.format(
+                          spec.ports, kind, expected, dut.ports, sorted(allowed), diff)}
 
 
 def fragment(job, design):

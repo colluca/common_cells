@@ -42,15 +42,15 @@ SPEC_IPS    := cc_lzc cc_heaviside cc_boxcar cc_onehot cc_popcount cc_binary_to_
 	       cc_stream_throttle cc_serial_deglitch cc_majority_vote_filter cc_stream_downsizer \
 	       cc_stream_upsizer cc_lfsr cc_lfsr_8bit cc_lfsr_16bit cc_plru_tree cc_exp_backoff \
 	       cc_shift_register_gated cc_shift_register cc_stream_delay cc_rr_arb_tree \
-	       cc_stream_arbiter cc_cb_filter
+	       cc_stream_arbiter cc_cb_filter cc_fifo cc_stream_fifo cc_fall_through_register \
+	       cc_spill_register_flushable cc_spill_register cc_stream_register
 SPEC_CHECKS := $(addsuffix .check,$(SPEC_IPS))
 
 # The pulp-formal backend: yosys or jasper. pulp-formal skips the IPs a backend does not
 # check: yosys checks the combinational IPs only.
 BACKEND ?= yosys
 
-all: fifo.check fall_through_register.check \
-	cdc_reset_ctrlr_half.check cdc_reset_ctrlr_composed.check ecc.check spec_checks
+all: cdc_reset_ctrlr_half.check cdc_reset_ctrlr_composed.check ecc.check spec_checks
 
 $(FORMAL_BUILDDIR):
 	mkdir -p $@
@@ -61,15 +61,6 @@ $(FORMAL_FLIST): ../Bender.yml ../Bender.lock cc_cdc_reset_ctrlr_half_properties
 		cc_cdc_reset_ctrlr_properties.sv | $(FORMAL_BUILDDIR)
 	cd .. && $(BENDER) checkout
 	cd .. && $(BENDER) script flist-plus -t formal -D ASSERTS_OVERRIDE_ON > formal/$@
-
-fifo.check: fifo.sby ../src/cc_fifo.sv cc_fifo_properties.sv
-	$(SBY) -f $<
-	touch $@
-
-fall_through_register.check: fall_through_register.sby ../src/cc_fall_through_register.sv \
-				../src/cc_fifo.sv
-	$(SBY) -f $<
-	touch $@
 
 # pulp-formal is installed from its source directory, in editable mode, into its own
 # virtual environment with the dependencies declared in its pyproject.toml. Edits to its
@@ -164,12 +155,10 @@ $(FORMAL_BUILDDIR)/ecc.check: ecc.sby ../src/cc_pkg.sv ../src/cc_ecc_encode.sv \
 	$(SBY) -f -d $(FORMAL_BUILDDIR)/ecc_cover $< cover
 	touch $@
 
-.PHONY: all clean pulp_formal_test spec_checks spec_manifest spec_review spec_status fifo.check fall_through_register.check \
+.PHONY: all clean pulp_formal_test spec_checks spec_manifest spec_review spec_status \
 	cdc_reset_ctrlr_half.check cdc_reset_ctrlr_composed.check ecc.check $(SPEC_CHECKS) \
 	$(SPEC_REVIEWS)
 clean:
 	$(RM) $(FORMAL_BUILDDIR)
-	$(RM) fifo.check fifo/
-	$(RM) fall_through_register.check fall_through_register/
 	$(RM) cdc_reset_ctrlr_half.check cdc_reset_ctrlr_half/
 	$(RM) cdc_reset_ctrlr_composed.check cdc_reset_ctrlr_composed/

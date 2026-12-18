@@ -22,6 +22,10 @@ inputs of the DUT, `out_` for its outputs, `dut_` and `spec_` for the outputs of
 an executable spec, and `a_` and `b_` for the outputs of two copies of the spec. The
 instances are `i_dut`, `i_spec`, and `i_a` and `i_b` for two copies of the spec.
 
+A spec may give an output `o` of the DUT a care mask, its output `o_care`: the bits of `o`
+that are cared; without a mask, all of them. Only the bits that are cared are checked, and
+determined: the specs of two copies must agree on the mask, and on the bits it cares.
+
 Sequential designs run with the framework's reset rule (`clocking`): every register starts
 with an arbitrary value, and reset is asserted in cycle 0 and free from cycle 1. Every
 assertion is checked in every cycle, from cycle 0.
@@ -30,7 +34,7 @@ assertion is checked in every cycle, from cycle 0.
 import dataclasses
 import re
 
-from .frontend import Property
+from .frontend import Property, cares
 
 # The model whose result decides each obligation.
 OBLIGATIONS = {
@@ -175,6 +179,18 @@ class _Builder:
         # The outputs of the DUT, which the inputs of a property spec of the same name read.
         self.dut_outputs = {n for n, (d, _) in design.dut.ports.items() if d == 'output'}
         self.spec_ins, self.spec_outs = split_ports(design.spec.ports, need_outputs=False)
+        # {output of the DUT: its care mask}, for those that the spec has.
+        self.cares = cares(design.dut.ports, design.spec.ports, self.kind)
+
+    def _cared(self, prefix, port):
+        """The SystemVerilog expression for the output `port` of a spec with its don't-care
+        bits zeroed. `prefix` says which instance of the spec to read it from, e.g. `spec_`
+        for the spec, or `a_` and `b_` for two copies of it: the output is the signal
+        `prefix + port`, and the mask is the signal `prefix + <care mask>`. An output without
+        a care mask is returned as is."""
+        if port in self.cares:
+            return '({0}{1} & {0}{2})'.format(prefix, port, self.cares[port])
+        return prefix + port
 
     def _model(self, name, header, ports, body, top, roles, instances, proven, failed, **kw):
         """The Model `name`: its top module, of `ports` and `body`, which states the
@@ -224,13 +240,14 @@ class _Builder:
     def determinism(self):
         """Within the domain, the outputs and properties of the spec do not depend on
         undefined bits, nor, in a sequential spec, on its initial state: two copies on the
-        same inputs in the domain of both agree on every output and property, in every
-        cycle. Whether the domain itself depends on them is `domain_determinism`."""
+        same inputs in the domain of both agree on every output, on the bits it cares if it
+        has a care mask, and every property, in every cycle. Whether the domain itself
+        depends on them is `domain_determinism`."""
         body, top = self._two_copies(), []
         if self.spec_outs:
             body.append('  always_comb pf_outputs_equal: assert ({{{}}} == {{{}}});'.format(
-                ', '.join('a_' + n for n, _ in self.spec_outs),
-                ', '.join('b_' + n for n, _ in self.spec_outs)))
+                ', '.join(self._cared('a_', n) for n, _ in self.spec_outs),
+                ', '.join(self._cared('b_', n) for n, _ in self.spec_outs)))
             top.append(_ASSERT)
         sequential = '' if self.combinational else ' or on its initial state'
         return self._model(
@@ -261,19 +278,26 @@ class _Builder:
 
     def uniqueness(self):
         """A property spec allows at most one output for each input in the domain: its
-        assertions become assumptions on two sets of outputs, which must then be equal."""
+        assertions become assumptions on two sets of outputs, which must then be equal, on
+        the bits that the care masks of the spec care. The two copies must agree on the
+        masks too, so that a mask may read the outputs."""
         ins, outs = split_ports(self.design.ports)
+        masks = sorted(self.cares.values())
 
         def cat(p):
-            return '{' + ', '.join(p + n for n, _ in outs) + '}'
+            return '{' + ', '.join([self._cared(p, n) for n, _ in outs] +
+                                   [p + c for c in masks]) + '}'
 
         def copy(name, p):
             return _instance(self.spec, self.cfg, name,
-                             [(n, 'in_' + n) for n, _ in ins] + [(n, p + n) for n, _ in outs])
+                             [(n, 'in_' + n) for n, _ in ins] + [(n, p + n) for n, _ in outs] +
+                             [(c, p + c) for c in masks])
+        mask_wires = [(c, w) for c, w in self.spec_outs if c in masks]
         return self._model(
             'uniqueness', 'At most one output satisfies the spec for each input.',
             [('in_' + n, w) for n, w in ins] +
             [(p + n, w) for p in ('a_', 'b_') for n, w in outs],
+            _wires('a_', mask_wires) + _wires('b_', mask_wires) +
             [copy('i_a', 'a_'), copy('i_b', 'b_'),
              '  always_comb pf_unique: assert ({} == {});'.format(cat('a_'), cat('b_'))],
             [_ASSERT], [
@@ -286,22 +310,26 @@ class _Builder:
 
     def _pair(self, outputs):
         """The DUT and the spec on the same inputs; the outputs of the DUT on `dut_`, those of
-        an executable spec on `outputs`. A property spec reads the outputs of the DUT."""
+        an executable spec, and its care masks, on `outputs`. A property spec reads the
+        outputs of the DUT, and its care masks are left open."""
         ins, outs = split_ports(self.design.ports)
         props = self.kind == 'properties'
         conns = [(n, 'in_' + n) for n, _ in ins]
-        body = _wires('dut_', outs) + ([] if props else _wires(outputs, outs))
+        masks = [] if props else [(c, w) for c, w in self.spec_outs if c in self.cares.values()]
+        body = _wires('dut_', outs) + ([] if props else _wires(outputs, outs + masks))
         return ins, outs, body + [
             _instance(self.dut, self.cfg, 'i_dut', conns + [(n, 'dut_' + n) for n, _ in outs]),
             _instance(self.spec, self.cfg, 'i_spec',
-                      conns + [(n, ('dut_' if props else outputs) + n) for n, _ in outs])]
+                      conns + [(n, ('dut_' if props else outputs) + n) for n, _ in outs] +
+                      [(c, outputs + c) for c, _ in masks])]
 
     def _pair_instances(self):
         return {'i_dut': self.design.dut.properties, 'i_spec': self.design.spec.properties}
 
     def conformance(self):
-        """The DUT equals an executable spec on every output, or satisfies every assertion
-        of a property spec, for every input in the domain, in every cycle."""
+        """The DUT equals an executable spec on every output, on the bits it cares if it has
+        a care mask, or satisfies every assertion of a property spec, for every input in the
+        domain, in every cycle."""
         props = self.kind == 'properties'
         if props and not any(p.flavor == 'assert' for p in self.design.spec.properties):
             raise ModelError('the spec states no assertion')
@@ -309,8 +337,10 @@ class _Builder:
         top = []
         if not props:
             for n, _ in outs:
-                body.append('  always_comb pf_equal_{0}: assert (dut_{0} == spec_{0});'
-                            .format(n))
+                mask = self.cares.get(n)
+                body.append('  always_comb pf_equal_{0}: assert ({1} == {2});'.format(
+                    n, '(dut_{} & spec_{})'.format(n, mask) if mask else 'dut_' + n,
+                    self._cared('spec_', n)))
                 top.append(_ASSERT)
         roles = [
             # The DUT behaves as without its properties, which composition proves.
@@ -320,7 +350,8 @@ class _Builder:
             texts = ('the spec holds for the outputs of the DUT on every input in the domain',
                      'counterexample found: the spec does not hold for the outputs of the DUT')
         else:
-            texts = ('DUT equals spec on all outputs for all inputs in the domain',
+            texts = ('DUT equals spec on all outputs for all inputs in the domain' +
+                     (', on the bits that their care masks care' if self.cares else ''),
                      'counterexample found')
         return self._model('conformance', 'The DUT and its spec.',
                            [('in_' + n, w) for n, w in ins], body, top, roles,

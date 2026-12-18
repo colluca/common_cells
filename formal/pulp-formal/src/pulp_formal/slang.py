@@ -106,6 +106,8 @@ class Instance:
     params: list      # names of the parameters that an instantiation can override
     instances: list   # the instances inside it, also those in generate blocks and arrays
     properties: list = dataclasses.field(default_factory=list)  # AstProperty it states itself
+    type_params: list = dataclasses.field(default_factory=list)  # those of `params` that are types
+    port_types: dict = dataclasses.field(default_factory=dict)  # {port: its type, as in the AST}
 
     def descendants(self):
         for inst in self.instances:
@@ -152,7 +154,11 @@ def _instance(node):
         params=[m['name'] for m in members
                 if m.get('kind') in ('Parameter', 'TypeParameter') and not m.get('isLocal')],
         instances=[_instance(n) for n in _find_instances(members)],
-        properties=list(_find_properties(members)))
+        properties=list(_find_properties(members)),
+        type_params=[m['name'] for m in members
+                     if m.get('kind') == 'TypeParameter' and not m.get('isLocal')],
+        # A type declared with a parameter is given as '<address> <module>.<parameter>'.
+        port_types={m['name']: m.get('type') for m in members if m.get('kind') == 'Port'})
 
 
 # The flavor of each kind of assertion in slang's AST.

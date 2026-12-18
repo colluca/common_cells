@@ -59,6 +59,21 @@ end
 The assumptions of a property spec may depend on the inputs of the DUT only, never on its
 outputs, which they would constrain instead.
 
+**Care masks.** A separate spec may leave bits of an output unspecified with a care mask: an
+output `<out>_care` of the spec, as wide as the output `<out>` of the DUT, set for the bits
+of `<out>` that are cared. An output without one is cared everywhere. The bits that are not
+cared are neither checked nor determined, e.g. the data of an empty FIFO, or an output with
+a synchronous reset in a cycle with reset asserted:
+
+```systemverilog
+assign data_o_care = {DataWidth{!empty_o}};
+assign q_o_care    = {Width{rst_ni}};
+```
+
+A mask must itself be determined: in an executable spec, it depends on the inputs and the
+state of the spec; a property spec may read the outputs of the DUT in it, but every output
+that satisfies the spec must give the same mask.
+
 The spec alone defines the domain: assumptions in the DUT should not narrow the domain. pulp-formal turns
 them into assertions, requirements that the DUT must meet on the whole domain of its spec.
 This applies to the assumptions in the RTL of the DUT, that of its submodules, and the specs bound to them (see
@@ -88,10 +103,11 @@ Specs compose by these rules, which the runner does not enforce; reviewers do:
 within their domains; an RTL-as-spec DUT takes their domains into its own.
 A module `X` has a spec if the file list lists a file named `X_spec.sv`, which declares the
 module `X_spec`. The runner binds it to every instance of `X` inside the DUT with a generated
-`bind` statement, which forwards its parameters from the instance by name. A property spec is
-connected to every port of the instance, so its assertions are proven in the context of the
-DUT too; an executable spec to its inputs only, as its outputs would drive those of the
-instance, so it contributes its domain alone.
+`bind` statement, which forwards its parameters from the instance by name; a type parameter,
+which slang cannot forward by name, as the type of a port that the spec declares with it. A
+property spec is connected to every port of the instance, so its assertions are proven in the
+context of the DUT too; an executable spec to its inputs only, as its outputs would drive those
+of the instance, so it contributes its domain alone.
 
 **Scope** (e.g. `scope.yaml`). It fixes the parameter values to prove:
 
@@ -191,14 +207,14 @@ For every configuration, `prove` establishes:
 
 | Obligation | Meaning |
 |---|---|
-| `interface` | The spec has the ports its kind requires (name, direction, width): those of the DUT, or for a property spec those of the DUT as inputs, so no output goes unchecked |
+| `interface` | The spec has the ports its kind requires (name, direction, width): those of the DUT, or for a property spec those of the DUT as inputs, so no output goes unchecked. It may also have care masks |
 | `fragment` | The designs are in the [supported fragment](#supported-fragment). Combinational: neither design has state, so a single proof step covers every input, and their properties are immediate or in `initial` blocks, never clocked. Sequential: the clock and reset of the scope are 1-bit inputs of the DUT. Both: their only formal statements are assertions and assumptions |
 | `spec.domain_determinism` | The domain is well defined: two copies of the spec, whose undefined and undriven bits are resolved independently, agree on the domain; for a sequential spec, in every cycle, from independent initial states |
-| `spec.determinism` | The spec is defined on its domain: two such copies agree on every output and property, on the inputs in the domain of both |
+| `spec.determinism` | The spec is defined on its domain: two such copies agree on every output, on the bits that its care mask cares, and every property, on the inputs in the domain of both |
 | `spec.domain` | The domain is not empty (for a sequential spec: some input is legal in cycle 0, with reset asserted), and the assumptions of a property spec do not depend on the outputs of the DUT |
-| `spec.uniqueness` | Property specs only: at most one output satisfies the spec for each input in the domain. SymbiYosys proves that any two outputs that both satisfy its assertions, for the same input, are equal |
+| `spec.uniqueness` | Property specs only: at most one output satisfies the spec for each input in the domain. The backend proves that any two outputs that both satisfy its assertions, for the same input, give the same care masks and are equal on the bits that they care |
 | `spec.totality` | Property specs only: at least one output satisfies the spec for each input in the domain. The DUT is the witness: this holds when `conformance` is proven, and is `MISSING` otherwise |
-| `conformance` | The backend proves, for every input in the domain (in every cycle, for a sequential IP), the DUT equal to an executable spec on every output, or every assertion of a property spec to hold for the outputs of the DUT |
+| `conformance` | The backend proves, for every input in the domain (in every cycle, for a sequential IP), the DUT equal to an executable spec on every output bit that it cares, or every assertion of a property spec to hold for the outputs of the DUT |
 | `composition` | The backend proves, for every input in the domain, every assertion inside the DUT, in its RTL and in the specs bound to its submodules, and, unless the DUT is its own spec, every assumption there, as an assertion. It is proven at once if there is none |
 
 An RTL-as-spec IP has only the `fragment`, `spec.domain_determinism`, `spec.determinism`,
@@ -356,6 +372,7 @@ proves correct designs, and rejects:
 - instances used outside their domains;
 - DUTs whose assumptions do not hold on the whole domain of their spec;
 - unsupported properties;
-- undeclared outputs;
+- undeclared outputs, and malformed care masks;
+- faults in bits that a care mask cares, and masks that hide outputs or are not determined;
 - state in a combinational IP;
 - for sequential IPs, faults that need the reset rule or unbounded proofs to be caught.

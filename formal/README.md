@@ -5,11 +5,7 @@ formal verification of `common_cells` IPs and are meant to be used with
 
 ## Note on Tools
 Point the `YOSYS` and `SBY` variables to your `Yosys` and `SymbiYosys`
-installations.
-
-The `fifo`, `counter` and `fall_through_register` proofs read their sources with
-`read -formal` and need the commercial `Yosys` (tested with the Symbiotic EDA
-Edition [20190105A]). All other proofs use the open-source
+installations. The proofs use the open-source
 [yosys-slang](https://github.com/povik/yosys-slang) frontend.
 
 ## Usage
@@ -40,7 +36,7 @@ Each `cc_<ip>` has a directory with these files:
 
 | File | Role |
 |---|---|
-| `cc_<ip>/cc_<ip>_spec.sv` | Canonical spec: a simple model with the same ports as `cc_<ip>`, or assertions on its inputs and outputs. Its assumptions, if any, restrict the inputs it is specified for; see the [pulp-formal README](pulp-formal/README.md). Absent if the RTL is its own spec |
+| `cc_<ip>/cc_<ip>_spec.sv` | Canonical spec: a simple model with the same ports as `cc_<ip>`, or assertions on its inputs and outputs. Its assumptions, if any, restrict the inputs it is specified for, and its care masks, if any, the output bits it specifies; see the [pulp-formal README](pulp-formal/README.md). Absent if the RTL is its own spec |
 | `cc_<ip>/scope.yaml` | What is checked: the kind of spec, the parameter values to prove and, for a sequential IP, its clock and reset.` |
 
 Where a separate spec would only restate the RTL, the RTL is its own spec (`spec_kind: rtl`

@@ -127,6 +127,7 @@ sources:
       - formal/cc_delta_counter/cc_delta_counter_spec.sv
       - formal/cc_ecc_decode/cc_ecc_decode_spec.sv
       - formal/cc_ecc_encode/cc_ecc_encode_spec.sv
+      - formal/cc_fifo/cc_fifo_spec.sv
       - formal/cc_gray_to_binary/cc_gray_to_binary_spec.sv
       - formal/cc_heaviside/cc_heaviside_spec.sv
       - formal/cc_lzc/cc_lzc_spec.sv
@@ -135,6 +136,7 @@ sources:
       - formal/cc_plru_tree/cc_plru_tree_spec.sv
       - formal/cc_popcount/cc_popcount_spec.sv
       - formal/cc_rr_arb_tree/cc_rr_arb_tree_spec.sv
+      - formal/cc_spill_register_flushable/cc_spill_register_flushable_spec.sv
       - formal/cc_stream_join_dynamic/cc_stream_join_dynamic_spec.sv
 
   - target: test
