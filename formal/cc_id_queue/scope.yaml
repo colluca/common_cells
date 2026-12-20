@@ -1,0 +1,13 @@
+# yaml-language-server: $schema=../pulp-formal/src/pulp_formal/scope.schema.json
+# Copyright 2026 ETH Zurich and University of Bologna.
+# Solderpad Hardware License, Version 0.51, see LICENSE for details.
+# SPDX-License-Identifier: SHL-0.51
+
+# data_t keeps its default, 32 bits.
+fragment: sequential
+spec_kind: rtl
+parameters:
+  IdWidth: [1, 2]
+  Capacity: [1, 2, 4]
+  FullBw: [0, 1]
+  CutOupPopInpGnt: [0, 1]

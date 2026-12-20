@@ -43,7 +43,10 @@ SPEC_IPS    := cc_lzc cc_heaviside cc_boxcar cc_onehot cc_popcount cc_binary_to_
 	       cc_stream_upsizer cc_lfsr cc_lfsr_8bit cc_lfsr_16bit cc_plru_tree cc_exp_backoff \
 	       cc_shift_register_gated cc_shift_register cc_stream_delay cc_rr_arb_tree \
 	       cc_stream_arbiter cc_cb_filter cc_fifo cc_stream_fifo cc_fall_through_register \
-	       cc_spill_register_flushable cc_spill_register cc_stream_register
+	       cc_spill_register_flushable cc_spill_register cc_stream_register \
+	       cc_edge_propagator_tx cc_lossy_valid_to_stream cc_passthrough_stream_fifo \
+	       cc_stream_fifo_optimal_wrap cc_ring_buffer cc_id_queue cc_stream_xbar \
+	       cc_stream_omega_net cc_mem_to_banks_detailed cc_mem_to_banks
 SPEC_CHECKS := $(addsuffix .check,$(SPEC_IPS))
 
 # The pulp-formal backend: yosys or jasper. pulp-formal skips the IPs a backend does not

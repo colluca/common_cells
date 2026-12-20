@@ -1,0 +1,14 @@
+# yaml-language-server: $schema=../pulp-formal/src/pulp_formal/scope.schema.json
+# Copyright 2026 ETH Zurich and University of Bologna.
+# Solderpad Hardware License, Version 0.51, see LICENSE for details.
+# SPDX-License-Identifier: SHL-0.51
+
+# AxiVldRdy and LockIn keep their defaults, 1: the output handshake is stable only
+# with LockIn.
+fragment: sequential
+spec_kind: rtl
+parameters:
+  NumInp: [1, 2, 3]
+  NumOut: [1, 2, 3]
+  OutSpillReg: [0, 1]
+  ExtPrio: [0, 1]

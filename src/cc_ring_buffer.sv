@@ -134,7 +134,7 @@ module cc_ring_buffer #(
 
     `ifndef COMMON_CELLS_ASSERTS_OFF
     // Read pointer should not overtake write pointer.
-    `ASSERT(
+    `ASSUME(
         ReadPtrOvertakesWritePtr,
         advance_i |-> step_i <= max_step,
         clk_i, !rst_ni,
@@ -166,8 +166,8 @@ module cc_ring_buffer #(
     );
 
     // Interfaces should be stable when valid is asserted but not ready
-    `ASSERT_STABLE(WriteStable, wvalid_i, wready_o, wdata_i)
-    `ASSERT_STABLE(ReadStable, rvalid_i, rready_o, raddr_i)
+    `ASSUME_STABLE(WriteStable, wvalid_i, wready_o, wdata_i)
+    `ASSUME_STABLE(ReadStable, rvalid_i, rready_o, raddr_i)
 
     // Currently only power-of-2 depths are supported, could be loosened in future
     `ASSERT_INIT(CheckDepthPow2, cc_pkg::is_power_of_2(Depth))
