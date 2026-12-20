@@ -51,7 +51,6 @@ module cc_stream_downsizer #(
     .trip_o (inp_ready_o)
   );
 
-  `ASSERT_INIT(WidthRatio, (WideWidth % NarrowWidth == 0),
-               "WideWidth must be an integer multiple of NarrowWidth")
+  `ASSERT_INIT_MULTIPLE(WidthRatio, WideWidth, NarrowWidth)
 
 endmodule : cc_stream_downsizer

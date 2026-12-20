@@ -1,0 +1,14 @@
+# yaml-language-server: $schema=../pulp-formal/src/pulp_formal/scope.schema.json
+# Copyright 2026 ETH Zurich and University of Bologna.
+# Solderpad Hardware License, Version 0.51, see LICENSE for details.
+# SPDX-License-Identifier: SHL-0.51
+
+# Each bank must hold whole bytes, and HideStrb needs more than one bank.
+fragment: sequential
+spec_kind: rtl
+parameters:
+  AddrWidth: [4]
+  DataWidth: [16]
+  NumBanks: [1, 2]
+  MaxTrans: [1, 2]
+  FifoDepth: [1, 2]

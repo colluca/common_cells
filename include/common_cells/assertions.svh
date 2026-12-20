@@ -46,6 +46,7 @@
     `endif
     `undef ASSUME
     `undef ASSUME_I
+    `undef ASSUME_STABLE
   `endif
   `ifdef FPV_ON
     `undef ASSUME_FPV
@@ -98,6 +99,12 @@
       end                                              \
   end                                                  \
 `endif
+
+// Assert in an initial block that __multiple is an integer multiple of __factor.
+`define ASSERT_INIT_MULTIPLE(__name, __multiple, __factor)                         \
+  `ASSERT_INIT(__name, ((__multiple) % (__factor) == 0),                           \
+               {`ASSERT_STRINGIFY(__multiple), " must be an integer multiple of ", \
+                `ASSERT_STRINGIFY(__factor)})
 
 // Assertion in final block. Can be used for things like queues being empty
 // at end of sim, all credits returned at end of sim, state machines in idle
@@ -199,6 +206,12 @@
     else begin                                       \
       `ASSERT_RPT(`ASSERT_STRINGIFY(__name), __desc) \
     end                                              \
+`endif
+
+// Assume that (unmasked parts of) data are stable when valid is high and ready is low.
+`define ASSUME_STABLE(__name, __valid, __ready, __data, __mask = '0, __clk = `ASSERT_DEFAULT_CLK, __rst = `ASSERT_DEFAULT_RST, __desc = "") \
+`ifdef INC_ASSERT                                                                                                                           \
+  `ASSUME(__name, (__valid) && !(__ready) |=> $stable((__data) & ~(__mask)), __clk, __rst, __desc)                                          \
 `endif
 
 //////////////////////////////////

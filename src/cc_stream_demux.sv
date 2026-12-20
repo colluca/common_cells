@@ -8,7 +8,10 @@
 // CONDITIONS OF ANY KIND, either express or implied. See the License for the
 // specific language governing permissions and limitations under the License.
 
+`include "common_cells/assertions.svh"
+
 /// Connects the input stream (valid-ready) handshake to one of `NumOup` output stream handshakes.
+/// `oup_sel_i` must select an existing output, i.e. be less than `NumOup`.
 ///
 /// This module has no data ports because stream data does not need to be demultiplexed: the data of
 /// the input stream can just be applied at all output streams.
@@ -32,5 +35,12 @@ module cc_stream_demux #(
     oup_valid_o[oup_sel_i] = inp_valid_i;
   end
   assign inp_ready_o = oup_ready_i[oup_sel_i];
+
+`ifndef COMMON_CELLS_ASSERTS_OFF
+  // The selected output must exist: otherwise the input ready is undefined.
+  always_comb begin
+    `ASSUME_I(existing_output, oup_sel_i < NumOup, "The selected output does not exist!")
+  end
+`endif
 
 endmodule

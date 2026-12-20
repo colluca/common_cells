@@ -31,18 +31,14 @@ sources:
       - src/cc_pkg.sv
       - src/cc_onehot.sv
       - src/cc_clk_int_div.sv
-      - src/cc_credit_counter.sv
       - src/cc_delta_counter.sv
       - src/cc_edge_propagator_tx.sv
-      - src/cc_exp_backoff.sv
       - src/cc_fifo.sv
       - src/cc_gray_to_binary.sv
       - src/cc_heaviside.sv
       - src/cc_isochronous_4phase_handshake.sv
       - src/cc_isochronous_spill_register.sv
       - src/cc_lfsr.sv
-      - src/cc_lfsr_16bit.sv
-      - src/cc_lfsr_8bit.sv
       - src/cc_lossy_valid_to_stream.sv
       - src/cc_onehot_to_bin.sv
       - src/cc_plru_tree.sv
@@ -51,17 +47,15 @@ sources:
       - src/cc_ring_buffer.sv
       - src/cc_rr_arb_tree.sv
       - src/cc_rstgen_bypass.sv
-      - src/cc_serial_deglitch.sv
       - src/cc_shift_register.sv
       - src/cc_shift_register_gated.sv
       - src/cc_spill_register_flushable.sv
       - src/cc_stream_demux.sv
       - src/cc_stream_filter.sv
-      - src/cc_stream_fork.sv
+      - src/cc_stream_fork_dynamic.sv
       - src/cc_stream_intf.sv
       - src/cc_stream_join_dynamic.sv
       - src/cc_stream_mux.sv
-      - src/cc_stream_throttle.sv
       - src/cc_sub_per_hash.sv
       - src/cc_sync_wedge.sv
       - src/cc_unread.sv
@@ -75,6 +69,8 @@ sources:
       - src/cc_edge_detect.sv
       - src/cc_edge_propagator_ack.sv
       - src/cc_edge_propagator_rx.sv
+      - src/cc_lfsr_16bit.sv
+      - src/cc_lfsr_8bit.sv
       - src/cc_trip_counter.sv
       # Level 2
       - src/cc_addr_decode.sv
@@ -96,18 +92,22 @@ sources:
       - src/cc_spill_register.sv
       - src/cc_stream_delay.sv
       - src/cc_stream_fifo.sv
-      - src/cc_stream_fork_dynamic.sv
+      - src/cc_stream_fork.sv
       - src/cc_stream_join.sv
       # Level 2
       - src/cc_cdc_reset_ctrlr.sv
       - src/cc_cdc_fifo_gray.sv
+      - src/cc_credit_counter.sv
+      - src/cc_exp_backoff.sv
       - src/cc_fall_through_register.sv
       - src/cc_id_queue.sv
+      - src/cc_serial_deglitch.sv
       - src/cc_stream_to_mem.sv
       - src/cc_stream_arbiter.sv
       - src/cc_stream_downsizer.sv
       - src/cc_stream_fifo_optimal_wrap.sv
       - src/cc_stream_register.sv
+      - src/cc_stream_throttle.sv
       - src/cc_stream_upsizer.sv
       - src/cc_stream_xbar.sv
       # Level 3
@@ -124,11 +124,20 @@ sources:
       - formal/cc_cdc_reset_ctrlr_properties.sv
       - formal/cc_binary_to_gray/cc_binary_to_gray_spec.sv
       - formal/cc_boxcar/cc_boxcar_spec.sv
+      - formal/cc_delta_counter/cc_delta_counter_spec.sv
+      - formal/cc_ecc_decode/cc_ecc_decode_spec.sv
+      - formal/cc_ecc_encode/cc_ecc_encode_spec.sv
+      - formal/cc_fifo/cc_fifo_spec.sv
       - formal/cc_gray_to_binary/cc_gray_to_binary_spec.sv
       - formal/cc_heaviside/cc_heaviside_spec.sv
       - formal/cc_lzc/cc_lzc_spec.sv
       - formal/cc_onehot/cc_onehot_spec.sv
+      - formal/cc_onehot_to_bin/cc_onehot_to_bin_spec.sv
+      - formal/cc_plru_tree/cc_plru_tree_spec.sv
       - formal/cc_popcount/cc_popcount_spec.sv
+      - formal/cc_rr_arb_tree/cc_rr_arb_tree_spec.sv
+      - formal/cc_spill_register_flushable/cc_spill_register_flushable_spec.sv
+      - formal/cc_stream_join_dynamic/cc_stream_join_dynamic_spec.sv
 
   - target: test
     files:

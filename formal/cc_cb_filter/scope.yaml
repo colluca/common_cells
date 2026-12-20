@@ -1,0 +1,13 @@
+# yaml-language-server: $schema=../pulp-formal/src/pulp_formal/scope.schema.json
+# Copyright 2026 ETH Zurich and University of Bologna.
+# Solderpad Hardware License, Version 0.51, see LICENSE for details.
+# SPDX-License-Identifier: SHL-0.51
+
+# KHashes and Seeds keep their defaults. InpWidth exceeds HashWidth.
+fragment: sequential
+spec_kind: rtl
+parameters:
+  HashWidth: [2, 3, 4]
+  HashRounds: [1, 2]
+  InpWidth: [6, 8]
+  BucketWidth: [1, 2, 4]

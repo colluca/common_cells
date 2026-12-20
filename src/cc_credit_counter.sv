@@ -5,7 +5,6 @@
 // Author: Fabian Schuiki <fschuiki@iis.ee.ethz.ch>
 // Author: Paul Scheffler <paulsc@iis.ee.ethz.ch>
 
-`include "common_cells/registers.svh"
 `include "common_cells/assertions.svh"
 
 module cc_credit_counter #(
@@ -30,28 +29,37 @@ module cc_credit_counter #(
   output logic credit_full_o
 );
 
-  credit_cnt_t credit_d, credit_q;
+  credit_cnt_t credit_q;
   logic increment, decrement;
 
   assign decrement = credit_take_i & ~credit_give_i;
   assign increment = ~credit_take_i & credit_give_i;
 
-  always_comb begin
-    credit_d = credit_q;
-    if      (decrement) credit_d = credit_q - 1;
-    else if (increment) credit_d = credit_q + 1;
-  end
-
-  `FFARNC(credit_q, credit_d, clr_i, InitNumCredits, clk_i, rst_ni)
+  cc_counter #(
+    .Width  ($bits(credit_cnt_t)),
+    .RstVal (credit_cnt_t'(InitNumCredits))
+  ) i_counter (
+    .clk_i,
+    .rst_ni,
+    .clr_i,
+    .en_i       (increment | decrement),
+    .load_i     (1'b0),
+    .down_i     (decrement),
+    .d_i        ('0),
+    .q_o        (credit_q),
+    .overflow_o ()
+  );
 
   assign credit_o       = credit_q;
   assign credit_left_o  = (credit_q != '0);
   assign credit_crit_o  = (credit_q == NumCredits-1);
   assign credit_full_o  = (credit_q == NumCredits);
 
+  // Requirements on the inputs: no credit is taken when none is left, and none is given when all
+  // are there.
   `ifndef COMMON_CELLS_ASSERTS_OFF
-  `ASSERT_NEVER(CreditUnderflow, credit_o == '0 && decrement)
-  `ASSERT_NEVER(CreditOverflow, credit_o == NumCredits && increment)
+  `ASSUME(CreditUnderflow, !(credit_o == '0 && decrement))
+  `ASSUME(CreditOverflow, !(credit_o == NumCredits && increment))
   `endif
 
 endmodule

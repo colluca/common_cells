@@ -46,35 +46,52 @@ module cc_exp_backoff #(
   // leave this constant
   localparam int unsigned WIDTH = 16;
 
-  logic [WIDTH-1:0] lfsr_d, lfsr_q, cnt_d, cnt_q, mask_d, mask_q;
-  logic lfsr;
+  logic [WIDTH-1:0] lfsr_q, cnt_q, mask_d, mask_q;
 
-  // generate random wait counts
+  // generate random wait counts, with a right-shifting Fibonacci LFSR of polynomial
+  // x^16 + x^14 + x^13 + x^11 + 1
   // note: we use a flipped lfsr here to
   // avoid strange correlation effects between
   // the (left-shifted) mask and the lfsr
-  assign lfsr = lfsr_q[15-15] ^
-                lfsr_q[15-13] ^
-                lfsr_q[15-12] ^
-                lfsr_q[15-10];
+  cc_lfsr #(
+    .LfsrWidth      (WIDTH),
+    .OutWidth       (WIDTH),
+    .RstVal         (WIDTH'(Seed)),
+    .Implementation (cc_pkg::LFSR_FIBONACCI),
+    .Mask           (16'hB400)
+  ) i_lfsr (
+    .clk_i,
+    .rst_ni,
+    .clr_i,
+    .en_i   (set_cnt_i),
+    .out_o  (lfsr_q)
+  );
 
-  assign lfsr_d = (set_cnt_i) ? {lfsr, lfsr_q[$high(lfsr_q):1]} :
-                            lfsr_q;
+  // mask the wait counts with exponentially increasing mask (shift reg) of at most MaxExp bits
+  localparam logic [WIDTH-1:0] MaxMask = {{(WIDTH-MaxExp){1'b0}}, {MaxExp{1'b1}}};
 
-  // mask the wait counts with exponentially increasing mask (shift reg)
-  assign mask_d = (clr_cnt_i) ? '0                                :
-                  (set_cnt_i) ? {{(WIDTH-MaxExp){1'b0}},mask_q[MaxExp-2:0], 1'b1} :
+  assign mask_d = (clr_cnt_i) ? '0                                 :
+                  (set_cnt_i) ? {mask_q[WIDTH-2:0], 1'b1} & MaxMask :
                             mask_q;
 
-  assign cnt_d =  (clr_cnt_i)      ? '0                :
-                  (set_cnt_i)      ? (mask_q & lfsr_q) :
-                  (!is_zero_o) ? cnt_q - 1'b1      : '0;
+  // the backoff counter: loaded with a masked random value, then counts down to zero
+  cc_counter #(
+    .Width (WIDTH)
+  ) i_backoff_counter (
+    .clk_i,
+    .rst_ni,
+    .clr_i      (clr_i || clr_cnt_i),
+    .en_i       (!is_zero_o),
+    .load_i     (set_cnt_i),
+    .down_i     (1'b1),
+    .d_i        (mask_q & lfsr_q),
+    .q_o        (cnt_q),
+    .overflow_o ()
+  );
 
   assign is_zero_o = (cnt_q=='0);
 
-  `FFARNC(lfsr_q, lfsr_d, clr_i, WIDTH'(Seed), clk_i, rst_ni)
   `FFARNC(mask_q, mask_d, clr_i, '0, clk_i, rst_ni)
-  `FFARNC(cnt_q, cnt_d, clr_i, '0, clk_i, rst_ni)
 
 ///////////////////////////////////////////////////////
 // assertions

@@ -1,0 +1,12 @@
+# yaml-language-server: $schema=../pulp-formal/src/pulp_formal/scope.schema.json
+# Copyright 2026 ETH Zurich and University of Bologna.
+# Solderpad Hardware License, Version 0.51, see LICENSE for details.
+# SPDX-License-Identifier: SHL-0.51
+
+# cc_counter is cc_delta_counter with a delta of 1, so it is its own spec.
+fragment: sequential
+spec_kind: rtl
+parameters:
+  Width: {range: [1, 16]}
+  StickyOverflow: [0, 1]
+  RstVal: [0, 1]

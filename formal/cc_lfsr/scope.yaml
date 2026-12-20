@@ -1,0 +1,13 @@
+# yaml-language-server: $schema=../pulp-formal/src/pulp_formal/scope.schema.json
+# Copyright 2026 ETH Zurich and University of Bologna.
+# Solderpad Hardware License, Version 0.51, see LICENSE for details.
+# SPDX-License-Identifier: SHL-0.51
+# The table of feedback masks and the cipher define the sequence, so a separate spec would
+# only restate them. OutWidth must not exceed LfsrWidth. RstVal keeps its default value.
+fragment: sequential
+spec_kind: rtl
+parameters:
+  LfsrWidth: {range: [4, 64]}
+  OutWidth: [1, 4]
+  CipherLayers: [0]
+  Implementation: [LFSR_GALOIS, LFSR_FIBONACCI]

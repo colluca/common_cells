@@ -272,17 +272,17 @@ module cc_stream_omega_net #(
     // Make sure that the handshake and payload is stable
     `ifndef COMMON_CELLS_ASSERTS_OFF
     for (genvar i = 0; unsigned'(i) < NumInp; i++) begin : gen_sel_assertions
-      `ASSERT(non_existing_output, valid_i[i] |-> sel_i[i] < NumOut, clk_i, !rst_ni,
+      `ASSUME(non_existing_output, valid_i[i] |-> sel_i[i] < NumOut, clk_i, !rst_ni,
               "Non-existing output is selected!")
     end
 
     if (AxiVldRdy) begin : gen_handshake_assertions
       for (genvar i = 0; unsigned'(i) < NumInp; i++) begin : gen_inp_assertions
-        `ASSERT(input_data_unstable, valid_i[i] && !ready_o[i] |=> $stable(data_i[i] & AxiVldMask),
+        `ASSUME(input_data_unstable, valid_i[i] && !ready_o[i] |=> $stable(data_i[i] & AxiVldMask),
                 clk_i, !rst_ni, $sformatf("data_i is unstable at input: %0d", i))
-        `ASSERT(input_sel_unstable, valid_i[i] && !ready_o[i] |=> $stable(sel_i[i]),
+        `ASSUME(input_sel_unstable, valid_i[i] && !ready_o[i] |=> $stable(sel_i[i]),
                 clk_i, !rst_ni, $sformatf("sel_i is unstable at input: %0d", i))
-        `ASSERT(input_valid_taken, valid_i[i] && !ready_o[i] |=> valid_i[i], clk_i, !rst_ni,
+        `ASSUME(input_valid_taken, valid_i[i] && !ready_o[i] |=> valid_i[i], clk_i, !rst_ni,
                 $sformatf("valid_i at input %0d has been taken away without a ready.", i))
       end
       for (genvar i = 0; unsigned'(i) < NumOut; i++) begin : gen_out_assertions

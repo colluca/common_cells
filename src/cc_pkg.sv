@@ -135,6 +135,19 @@ package cc_pkg;
   } arb_mode_e;
 
   //--------------------------------------------------------------------------
+  // LFSR
+  //--------------------------------------------------------------------------
+
+  /// Implementation of an LFSR. Both shift right and, for the same feedback mask, have the same
+  /// feedback polynomial.
+  typedef enum logic {
+    /// Galois form: an XOR between stages.
+    LFSR_GALOIS    = 1'b0,
+    /// Fibonacci form: the XOR of the taps feeds the first stage.
+    LFSR_FIBONACCI = 1'b1
+  } lfsr_impl_e;
+
+  //--------------------------------------------------------------------------
   // LZC
   //--------------------------------------------------------------------------
 
