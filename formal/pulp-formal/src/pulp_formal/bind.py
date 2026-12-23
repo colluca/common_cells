@@ -19,6 +19,7 @@ import dataclasses
 import shutil
 
 from . import frontend, slang
+from .report import ERROR, UNSUPPORTED
 
 SPEC_SUFFIX = '_spec'
 
@@ -28,7 +29,12 @@ INSTANCE = 'i_pf_spec'
 
 
 class BindError(Exception):
-    """The specs of the submodules of the DUT cannot be bound to them."""
+    """The specs of the submodules of the DUT cannot be bound to them: `status` is ERROR, or
+    UNSUPPORTED."""
+
+    def __init__(self, message, status=ERROR):
+        super().__init__(message)
+        self.status = status
 
 
 @dataclasses.dataclass(frozen=True)
@@ -45,12 +51,28 @@ class Binding:
         return '{} ({}) to {}'.format(self.spec, self.kind, self.module)
 
 
+def with_specs(job, modules):
+    """Those of `modules` that have a spec in the file list of `job`."""
+    listed = {path.name for path in slang.sources(job.scope['flist'])}
+    return [m for m in modules if m + SPEC_SUFFIX + '.sv' in listed]
+
+
+def free(job):
+    """Write the bind statements of `job`, whose parameters are free, in its directory;
+    returns their path. There are none: the specs of the submodules of the DUT cannot be bound
+    with free parameters yet, and a DUT with such a submodule is refused."""
+    found = with_specs(job, frontend.declared_submodules(job))
+    if found:
+        raise BindError('the specs of the submodules {} cannot be bound with free parameters '
+                        'yet'.format(found), UNSUPPORTED)
+    return write(job, [])
+
+
 def bindings(job, modules):
     """The bindings of the specs of `modules`, the submodules of the DUT of `job`, for those
     that have one."""
     dut = job.scope['dut']
-    listed = {path.name for path in slang.sources(job.scope['flist'])}
-    specs = [m + SPEC_SUFFIX for m in modules if m + SPEC_SUFFIX + '.sv' in listed]
+    specs = [m + SPEC_SUFFIX for m in with_specs(job, modules)]
     if dut in modules and dut + SPEC_SUFFIX in specs:
         # A bind to the module of the DUT would bind the spec to the DUT itself too.
         raise BindError('{} instantiates itself, so the spec of the instances inside it '

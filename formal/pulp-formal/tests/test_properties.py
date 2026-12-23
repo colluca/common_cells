@@ -120,11 +120,8 @@ def test_executable_spec_is_not_a_property_spec(fx):
 
 
 def test_interface_requirements_of_property_specs():
-    def netlist(ports):
-        return frontend.Side(ports, [], [])
-
-    no_outputs = frontend.interface(netlist({'a_i': ('input', 1)}),
-                                    netlist({'a_i': ('input', 1)}), 'properties', 'log')
+    side = frontend.Side({'a_i': ('input', 1)}, [], [])
+    no_outputs = frontend.interface(frontend.Design(side, side, [], '', 'log'), 'properties')
     assert no_outputs['status'] == FAILED and 'no outputs' in no_outputs['detail']
 
 

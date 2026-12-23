@@ -1,0 +1,6 @@
+{#- A link to the source of an object, after its heading: see mkdocs_hooks.py for its target.
+Griffe links an object to its lines, and a module, which has none, to nothing: to its whole file. -#}
+{% set git = obj.git_info %}
+{% set href = obj.source_link or (git and obj.is_module and obj.filepath and
+    git.remote_url ~ "/blob/" ~ git.commit_hash ~ "/" ~ obj.filepath.relative_to(git.repository).as_posix()) %}
+{% if href %}<a class="doc-source-link" href="{{ href }}" title="Source code">[source]</a>{% endif %}

@@ -1,0 +1,16 @@
+{"version": "1.3.0",
+ "packagesDir": ".lake/packages",
+ "packages":
+ [{"url": "https://github.com/brentius/asiclib",
+   "type": "git",
+   "subDir": null,
+   "scope": "",
+   "rev": "3661b9f0de1394bd4e75efa8efab5ca9f6cca53b",
+   "name": "asiclib",
+   "manifestFile": "lake-manifest.json",
+   "inputRev": "3661b9f0de1394bd4e75efa8efab5ca9f6cca53b",
+   "inherited": false,
+   "configFile": "lakefile.toml"}],
+ "name": "sv2lean",
+ "lakeDir": ".lake",
+ "fixedToolchain": false}

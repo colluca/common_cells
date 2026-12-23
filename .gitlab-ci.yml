@@ -108,7 +108,7 @@ tests:
 formal:
   timeout: 30min
   script:
-    - make -B -C formal cdc_reset_ctrlr_half.check cdc_reset_ctrlr_composed.check spec_checks
+    - make -B -C formal cdc_reset_ctrlr_half.check cdc_reset_ctrlr_composed.check spec_prove
     - make -C formal pulp_formal_test
 
 # Every IP, combinational and sequential, with the Jasper backend of pulp-formal. For the
@@ -116,7 +116,7 @@ formal:
 formal-jasper:
   timeout: 2h
   script:
-    - make -B -C formal spec_checks BACKEND=jasper
+    - make -B -C formal spec_prove BACKEND=jasper
 
 formal-jasper-test:
   timeout: 2h

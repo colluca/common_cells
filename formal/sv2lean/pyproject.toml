@@ -1,0 +1,39 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "sv2lean"
+version = "0.1.0"
+description = "Translate parametric SystemVerilog into Lean programs and propositions to prove, with parameters left free"
+readme = "README.md"
+# pyslang 12.2.0, the pinned frontend, needs Python 3.11.
+requires-python = ">=3.11"
+license = {text = "SHL-0.51"}
+authors = [{name = "ETH Zurich and University of Bologna"}]
+# slang's source-level syntax, never its elaborated AST, is the input of the translation.
+dependencies = ["pyslang==12.2.0", "fastjsonschema>=2.15"]
+
+[project.optional-dependencies]
+test = ["pytest>=7"]
+# The documentation (mkdocs.yml), generated from the docstrings.
+docs = ["mkdocs>=1.6", "mkdocs-material>=9.5", "mkdocstrings[python]>=0.26"]
+
+# Installed by default by `uv sync` and `uv run`, so `uv run mkdocs serve` and `uv run pytest`
+# need no `--extra`.
+[dependency-groups]
+dev = ["sv2lean[docs,test]"]
+
+[project.scripts]
+sv2lean = "sv2lean.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+sv2lean = ["objectives.schema.json"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+addopts = "-p no:cacheprovider"

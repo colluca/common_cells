@@ -15,7 +15,7 @@ import re
 import shutil
 
 from . import slang
-from .backend import Backend
+from .backends import Backend
 from .models import DEPENDENT
 from .report import ERROR, FAILED, PROVEN, TIMEOUT, UNKNOWN
 from .util import run_cmd, tool_version
@@ -38,15 +38,14 @@ class YosysBackend(Backend):
     name = 'yosys'
     fragments = ('combinational',)
 
-    def versions(self, tools):
-        return {'yosys': tool_version(tools['yosys'], '-V'),
-                'sby': tool_version(tools['sby'], '--version')}
+    def versions(self, yosys, sby, **_):
+        return {'yosys': tool_version(yosys, '-V'), 'sby': tool_version(sby, '--version')}
 
     def prove(self, job, design, checks, proofs):
         res = {m.name: _prove(job, design, m) for m in checks}
         if all(r['status'] == PROVEN for r in res.values()):
             res.update({m.name: _prove(job, design, m) for m in proofs})
-        return res
+        return res, None
 
 
 def _select(model, instance):

@@ -15,6 +15,9 @@ counts as a proof.
   [SymbiYosys](https://github.com/YosysHQ/sby), for the `yosys` backend. Every backend
   reads the design with the slang frontend, which runs in Yosys.
 - Cadence Jasper, for the `jasper` backend, which also checks sequential IPs.
+- For the `lean` backend: [sv2lean](../sv2lean), which `make -C formal` installs with uv,
+  and Lake from [elan](https://github.com/leanprover/elan), with
+  sv2lean's Lean package built once (`cd formal/sv2lean/lean && lake build`).
 
 ## Backends
 
@@ -25,6 +28,11 @@ other obligations.
 - `yosys` (the default): Yosys with the slang frontend, and SymbiYosys. Combinational IPs
   only: `prove` skips the others.
 - `jasper`: Cadence Jasper, for combinational and sequential IPs, with full SVA support.
+- `lean`: proofs in Lean, for **every value of the parameters** of their declared SV types, instead of the values
+  of the scope's grid, which it does not use. sv2lean translates the same models into Lean
+  and their objectives into propositions (`prepare`); the proofs are written by a person or an agent and checked in under `lean_proofs/` next to the scope; `prove` checks them.
+  It reads the declarations, never an elaboration at a value, and decides `interface` and
+  `fragment` on them.
 
 ## Describing an IP
 
@@ -168,6 +176,23 @@ Yosys, SymbiYosys and Jasper commands come from `--yosys`, `--sby` and `--jasper
 An IP whose `fragment` the backend does not check is skipped: `prove` says so, writes no
 report, leaving that of another backend in place, and does not fail.
 
+**Lean, with free parameters.**
+
+```sh
+pulp-formal prepare <dut> --scope <scope.yaml> --flist <file list> [--sv2lean CMD] [--lake CMD]
+pulp-formal prove <dut> --backend lean --scope <scope.yaml> --flist <file list>
+            [--lean-proofs DIR] [--sv2lean CMD] [--lake CMD]
+```
+
+`prepare` generates the propositions of every obligation in a Lake workspace under
+`<builddir>/<dut>/free/lean` and a scaffold of the proofs; it proves nothing (see
+[Writing Lean proofs](#writing-lean-proofs)). `prove --backend lean`
+regenerates the propositions from the current sources (to make sure the propositions are up-to-date with the sources) and additionally checks the proofs in `lean_proofs/Proofs.lean`
+(or `--lean-proofs DIR`): a theorem is proved only if the kernel validates the proof and it contains only accepted axioms (`propext`, `Quot.sound` and `Classical.choice`). Its report, at `<builddir>/<dut>/report.json` as for every
+backend, claims `VERIFIED_FOR_DECLARED_PARAMETER_DOMAIN` and lists the free parameters
+and the parameter domain it covers. `make -C formal <ip>.lean_prove` and `<ip>.lean_prepare` do the
+same with the formal file list.
+
 **Several IPs.** `--manifest <manifest.yaml>`, in place of `<dut>`, `--scope` and `--spec`,
 runs `prove` or `review` on every IP that the manifest lists, in its order:
 
@@ -179,6 +204,32 @@ ips:
 ```
 
 Unknown keys and duplicate DUTs are errors. Every other option applies to every IP.
+
+### Writing Lean proofs
+
+These steps apply to every IP; `<builddir>` is `--builddir`, `<lake>` is `--lake` (by default
+`lake`), and `<scope dir>` is the directory of the IP's `scope.yaml`.
+
+1. Run `pulp-formal prepare <dut> ...` (or `make -C formal <dut>.lean_prepare`). It writes:
+   - `<builddir>/<dut>/free/lean/`: a Lake workspace with `Propositions.lean`, which defines one
+     proposition per theorem to prove, and `Gen/`, the Lean translation of the sources, with the
+     programs, readable lemmas and obligations the propositions refer to. Do not edit them: every
+     run regenerates them.
+   - `<builddir>/<dut>/free/sv2lean/manifest.json`: the sources, their hashes, the properties
+     and their roles.
+   - `<builddir>/<dut>/free/Proofs.scaffold.lean`: every theorem to prove,
+     `theorem <t> : Propositions.<t>` in namespace `Proofs`, by `sorry`.
+   - `<builddir>/<dut>/prepare_report.json`: the status of every obligation, `MISSING` once
+     the propositions are built; if `prepare` fails, it says why.
+2. Copy the scaffold to `<scope dir>/lean_proofs/Proofs.lean` and replace each `sorry` with a
+   proof. Check it while writing:
+   `cd <builddir>/<dut>/free/lean && <lake> env lean <scope dir>/lean_proofs/Proofs.lean`.
+3. Run `pulp-formal prove <dut> --backend lean ...` (or `make -C formal <dut>.lean_prove`). It
+   admits a theorem only if:
+   - its type is the proposition, and the kernel accepts its proof;
+   - it uses no axiom beyond `propext`, `Quot.sound` and `Classical.choice`, and no `sorry`
+     or `native_decide`;
+   - the module imports only `Propositions`, `Gen.*`, `SVCore*`, `ASIClib.*` and `Std*`.
 
 ## Status of all IPs
 
@@ -291,8 +342,11 @@ reset, given by the scope. Every register starts with an arbitrary value, reset 
 in cycle 0 and free afterwards, and every output is checked in every cycle. Proofs are
 unbounded: a bounded result is `UNKNOWN`. The domain may depend on the state of the spec.
 
-Every proof covers the listed configurations only; it is not a proof for all parameter
-values.
+Every proof of the `yosys` and `jasper` backends covers only the configurations listed in the
+scope, not every parameter value. A proof of the `lean` backend leaves the parameters free: it
+holds for every value of their declared types that satisfies the parameter-only assumptions of
+the canonical spec. Its report lists the free parameters with their types, and those
+assumptions.
 
 ## Code
 
@@ -312,12 +366,15 @@ is the same for all.
 | Module | Question it answers |
 |---|---|
 | `scope.py` | What is declared: loads and validates the scope, and expands its configurations |
-| `frontend.py` | What does the design look like? Reads it with the slang frontend: the modules inside the DUT, the ports, state, properties and packages of the DUT, with the specs of its submodules bound, and of the spec. Decides `interface` and `fragment` on it |
+| `frontend.py` | What does the design look like? Reads it with the slang frontend: the modules inside the DUT, the ports, state, properties and packages of the DUT, with the specs of its submodules bound, and of the spec. Decides `interface` and `fragment` on it. With free parameters (`lean` backend), it elaborates nothing and reads the design from the source declarations instead (`declare`), and decides `interface` on those (`free_interface`) |
+| `source.py` | How are the DUT and the spec declared? Their parameters, ports and port types as written in the sources, parsed by slang without elaboration. The models copy these declarations into their generated top, with the parameters set to a configuration or left free |
 | `slang.py` | What the runner knows about the slang frontend: its file lists, commands, AST and netlists |
 | `bind.py` | Which submodules of the DUT have specs, and how are they bound to them? Finds the specs in the file list, and writes the `bind` statements |
 | `models.py` | What exactly does each check and proof prove? Builds its model: the generated top module, the role of each property, and the meaning of a pass or a failure. It reads and writes nothing |
-| `backend.py` | Which tools prove the models? The interface of a backend |
+| `backends.py` | Which tools prove the models? The interface of a backend, and the registry of backends |
 | `yosys_backend.py`, `jasper_backend.py` | How a model is proven with SymbiYosys, or with Jasper, and how its result maps to a status |
+| `lean_backend.py` | How the models are translated by sv2lean into Lean propositions, for free parameters |
+| `proof_admission.py` | Which Lean theorems count: the proof passes static checks, builds from scratch against freshly generated propositions, proves exactly that proposition using only standard axioms, and leaves the trusted files unchanged |
 | `gate.py` | Which obligations does a spec require, in which order, and which are derived from others? |
 | `report.py` | What was established: statuses, the claim, and the report |
 | `review.py` | Which changes need manual functional review of a spec? Not part of a proof |
@@ -359,8 +416,14 @@ in `gate.py`.
 ## Tests
 
 ```sh
-pytest [--backend jasper]
+pytest [--backend jasper|lean]
 ```
+
+Tests of one backend are marked `yosys_only`, `jasper_only` or `lean_only`, and are skipped
+with the others. The fixture IPs have no Lean proofs, so with `--backend lean` the tests on
+them are skipped, and the Lean tests run on `cc_binary_to_gray` and its checked-in proofs;
+they need sv2lean on the path, Lake and sv2lean's built Lean package
+(`make -C formal pulp_formal_test BACKEND=lean` provides all three).
 
 The tests use their own fixture IPs, in `tests/fixtures/`. They check that the runner
 proves correct designs, and rejects:

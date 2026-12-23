@@ -1,0 +1,27 @@
+# SVCore, sv2lean's Lean library: the typed programs of a hardware step and their one
+# interpreter (the trusted semantics), and, for testing only, the hand translations, which
+# are the translator's regression oracle. See ../README.md.
+name = "sv2lean"
+defaultTargets = ["SVCore", "SVCoreTests", "SVCoreAuditTests"]
+
+[[require]]
+name = "asiclib"
+git = "https://github.com/brentius/asiclib"
+rev = "3661b9f0de1394bd4e75efa8efab5ca9f6cca53b"
+
+# The embedding: types, operations and their semantics (the trusted part), with lemmas for
+# proof authors and the admission checks.
+[[lean_lib]]
+name = "SVCore"
+globs = ["SVCore", "SVCore.+"]
+
+# Test only: the hand translations of `cc_binary_to_gray` and the counter fixture, with
+# their proofs.
+[[lean_lib]]
+name = "SVCoreTests"
+
+# Audit tests (a `sorry` and an axiom on purpose). Not imported by the `SVCoreTests` umbrella,
+# so this library is what builds them.
+[[lean_lib]]
+name = "SVCoreAuditTests"
+roots = ["SVCoreTests.AuditTests"]

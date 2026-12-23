@@ -13,7 +13,8 @@ authors = [{name = "ETH Zurich and University of Bologna"}]
 dependencies = [
     "PyYAML>=5.4",
     "fastjsonschema>=2.15",
-    "pygit2>=1.13"
+    "pygit2>=1.13",
+    "pyslang>=11,<13"
 ]
 
 [project.optional-dependencies]

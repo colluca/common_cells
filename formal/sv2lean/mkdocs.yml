@@ -1,0 +1,87 @@
+# Copyright 2026 ETH Zurich and University of Bologna.
+# Solderpad Hardware License, Version 0.51, see LICENSE for details.
+# SPDX-License-Identifier: SHL-0.51
+
+# The documentation of sv2lean: the pages in docs/ and the reference of the Python package,
+# generated from its docstrings.
+#
+#   pip install -e '.[docs]'
+#   mkdocs build --strict        # or: make -C formal sv2lean_docs
+
+site_name: sv2lean
+site_description: Translate parametric SystemVerilog into Lean programs and propositions to prove
+site_dir: build/docs
+strict: true
+
+theme:
+  name: material
+  features:
+    - navigation.sections
+    - content.code.copy
+
+markdown_extensions:
+  - admonition
+  - tables
+  - toc:
+      permalink: true
+  - pymdownx.highlight:
+      # Pygments' `lean` is Lean 3; the code here is Lean 4.
+      extend_pygments_lang:
+        - name: lean
+          lang: lean4
+  # Inline code prefixed with a language, e.g. `#!sv a[3]`.
+  - pymdownx.inlinehilite
+  - pymdownx.superfences
+
+# Links to files outside docs/ go to copies of them in the site, or to GitHub.
+hooks:
+  - mkdocs_hooks.py
+
+# Outside docs/, so `mkdocs serve` would not rebuild on their changes otherwise: among them the
+# sources of the reference (mkdocstrings does not watch them).
+watch:
+  - mkdocs_hooks.py
+  - templates
+  - src
+
+plugins:
+  - search
+  - autorefs
+  - mkdocstrings:
+      # Overrides of the handler's templates, which add a link to the source of each object.
+      custom_templates: templates
+      handlers:
+        python:
+          paths: [src]
+          options:
+            # The docstrings are prose, with no Args/Returns sections.
+            docstring_style: google
+            members_order: source
+            show_source: true
+            show_root_heading: true
+            show_root_full_path: true
+            show_if_no_docstring: false
+            show_signature_annotations: true
+            separate_signature: true
+            heading_level: 1
+
+# The modules in the order a translation runs through them.
+nav:
+  - Overview: index.md
+  - Usage: usage.md
+  - Translation: translation.md
+  - Verification: verification.md
+  - Supported subset: subset.md
+  - Architecture: architecture.md
+  - Tests: tests.md
+  - Documentation: documentation.md
+  - Reference:
+      - sv2lean.cli: api/cli.md
+      - sv2lean.slang_source: api/slang_source.md
+      - sv2lean.parametric_ir: api/parametric_ir.md
+      - sv2lean.lower: api/lower.md
+      - sv2lean.svcore: api/svcore.md
+      - sv2lean.objectives: api/objectives.md
+      - sv2lean.emit: api/emit.md
+      - sv2lean.manifest: api/manifest.md
+      - sv2lean.diagnostics: api/diagnostics.md

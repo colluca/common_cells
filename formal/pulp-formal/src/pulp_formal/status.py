@@ -18,8 +18,9 @@ from pathlib import Path
 
 from . import slang
 from .gate import OBLIGATIONS
-from .report import (ERROR, FAILED, MISSING, PARTIAL, PROVEN, RTL_AS_SPEC, TIMEOUT, UNKNOWN,
-                     UNSUPPORTED, UNVERIFIED, VERIFIED)
+from .backends import FREE
+from .report import (ERROR, FAILED, MISSING, PARTIAL, PROVEN, RTL_AS_SPEC, RTL_AS_SPEC_DOMAIN,
+                     TIMEOUT, UNKNOWN, UNSUPPORTED, UNVERIFIED, VERIFIED, VERIFIED_DOMAIN)
 from .scope import ScopeError, parse_scope
 
 # Files of the sources that hold no IP.
@@ -28,8 +29,16 @@ NOT_IPS = ('_pkg', '_intf')
 # The state of an IP: the claim of its report, or why it has none.
 NO_SPEC = 'no spec'
 NO_REPORT = 'no report'
-STATES = {VERIFIED: 'verified', RTL_AS_SPEC: 'rtl as spec', PARTIAL: 'partial',
-          UNVERIFIED: 'unverified'}
+# A report of the `lean` backend claims its IP for every legal value of the parameters.
+STATES = {
+    VERIFIED_DOMAIN: 'verified for all parameters',
+    VERIFIED: 'verified',
+    RTL_AS_SPEC_DOMAIN: 'rtl as spec for all parameters',
+    RTL_AS_SPEC: 'rtl as spec',
+    PARTIAL: 'partial',
+    UNVERIFIED: 'unverified'
+}
+VERIFIED_STATES = (STATES[VERIFIED_DOMAIN], STATES[VERIFIED])
 STATE_ORDER = tuple(STATES.values()) + (NO_REPORT, NO_SPEC)
 
 # Every obligation, in gate order: a property spec has them all.
@@ -147,7 +156,7 @@ def metrics(rows, sizes):
             kinds[kind] = kinds.get(kind, 0) + 1
     order = list(OBLIGATIONS) + [UNKNOWN_KIND]
     return {'ips': len(rows),
-            'verified': sum(r[1] == STATES[VERIFIED] for r in rows),
+            'verified': sum(r[1] in VERIFIED_STATES for r in rows),
             'kinds': {k: kinds[k] for k in order if k in kinds},
             'sizes': sizes}
 
@@ -169,7 +178,9 @@ def render(rows, reports, sizes):
     for r in rows:
         counts[r[1]] = counts.get(r[1], 0) + 1
     order = list(STATE_ORDER) + sorted(set(counts) - set(STATE_ORDER))
-    domains = [r['domain'] for r in reports.values() if r and 'domain' in r]
+    # Only the reports of concrete bindings prove configurations; a free one has no grid.
+    domains = [r['domain'] for r in reports.values()
+               if r and 'domain' in r and r['domain'].get('binding') != FREE]
     lines = [
         '{} of {} IPs have a spec: {}'.format(
             len(reports), len(rows),

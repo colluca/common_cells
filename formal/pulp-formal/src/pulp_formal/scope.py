@@ -47,7 +47,8 @@ def load_scope(path, flist, dut, spec=None):
     flist = Path(flist).resolve()
     if not flist.is_file():
         raise ScopeError('{}: file list does not exist'.format(flist))
-    scope.update(dut=dut, spec=spec or dut + '_spec', flist=flist)
+    scope.update(dut=dut, spec=spec or dut + '_spec', flist=flist,
+                 scope_path=Path(path).resolve())
     return scope
 
 

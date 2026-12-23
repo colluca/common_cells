@@ -12,7 +12,7 @@ import pytest
 from pulp_formal import cli
 from pulp_formal.gate import OBLIGATIONS
 from pulp_formal.report import (ERROR, FAILED, MISSING, PARTIAL, PROVEN, RTL_AS_SPEC,
-                                UNSUPPORTED, UNVERIFIED, VERIFIED)
+                                UNSUPPORTED, UNVERIFIED, VERIFIED, VERIFIED_DOMAIN)
 from pulp_formal.status import COLUMNS, cell, code_lines, metrics, row
 
 
@@ -91,6 +91,27 @@ def cells(row):
     """The cells of the obligations of a row."""
     return {ob: row[ob] for ob in COLUMNS}
 
+
+
+def test_a_report_of_the_lean_backend(tree):
+    """A report with free parameters is verified for all of them, and adds no configuration
+    to those proven."""
+    configs = ['W=1', 'W=2']
+    free = report(VERIFIED_DOMAIN, 'executable', obligations('executable', ['free']))
+    free['domain'] = {'binding': 'free', 'scope_grid_unused': {}}
+    summary, rows = tree(
+        ['ip_free.sv', 'ip_exe.sv'], ['ip_free', 'ip_exe'],
+        {'ip_free': free,
+         'ip_exe': report(VERIFIED, 'executable', obligations('executable', configs),
+                          configs, 2)})
+    assert summary == [
+        '2 of 2 IPs have a spec: 1 verified for all parameters, 1 verified',
+        'configurations proven: 2 of 2 declared']
+    assert rows['ip_free']['state'] == 'verified for all parameters'
+    # One job covers every value of the parameters.
+    assert set(cells(rows['ip_free']).values()) - {'-'} == {'PROVEN 1/1'}
+    assert metrics([['ip_free', rows['ip_free']['state'], 'executable'],
+                    ['ip_exe', rows['ip_exe']['state'], 'executable']], {})['verified'] == 2
 
 def test_every_state(tree):
     configs = ['W=1', 'W=2']

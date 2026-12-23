@@ -1,0 +1,57 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "sv2lean objectives",
+  "description": "The objectives file of `sv2lean translate --objectives`: a list of objectives, each stated on a top module, which is translated with every module it instantiates. Checks that a schema cannot express (at most one objective of each kind per top, the covers a kind needs) are done by sv2lean during the translation.",
+  "type": "array",
+  "items": {"$ref": "#/definitions/objective"},
+  "definitions": {
+    "identifier": {
+      "type": "string",
+      "pattern": "^[A-Za-z_][A-Za-z0-9_\\$]*$"
+    },
+    "objective": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["top", "kind"],
+      "properties": {
+        "top": {
+          "$ref": "#/definitions/identifier",
+          "description": "The top module of the model the objective is stated on."
+        },
+        "kind": {
+          "enum": ["prove", "cover", "witness"],
+          "description": "What to state. prove: for all legal parameters, the assertions hold under the assumptions. cover: for all legal parameters, the covers of the top can be reached under the assumptions. witness: for some legal parameters, the covers of the top can be reached under the assumptions."
+        },
+        "roles": {
+          "type": "array",
+          "items": {"$ref": "#/definitions/role"},
+          "default": [],
+          "description": "How to change the properties of the model before stating the objective, applied in order."
+        },
+        "independent": {
+          "description": "Not supported: that the assumptions do not depend on some signals. An objective that gives it (with a value other than null, false or empty) is refused, as this independence is not translated."
+        }
+      }
+    },
+    "role": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["action", "flavor", "instance"],
+      "properties": {
+        "action": {
+          "enum": ["to_assert", "to_assume", "remove"],
+          "description": "Turn the properties into assertions, into assumptions, or drop them."
+        },
+        "flavor": {
+          "enum": ["assert", "assume"],
+          "description": "The properties it applies to: the assertions or the assumptions."
+        },
+        "instance": {
+          "type": "string",
+          "pattern": "^([A-Za-z_][A-Za-z0-9_\\$]*(\\.[A-Za-z_][A-Za-z0-9_\\$]*)*)?$",
+          "description": "The instance whose properties it applies to, including those of the instances inside it: a path of instance names from the top, such as `i_dut.i_sub`, or the empty string for the whole top."
+        }
+      }
+    }
+  }
+}

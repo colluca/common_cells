@@ -122,22 +122,22 @@ sources:
     files:
       - formal/cc_cdc_reset_ctrlr_half_properties.sv
       - formal/cc_cdc_reset_ctrlr_properties.sv
-      - formal/cc_binary_to_gray/cc_binary_to_gray_spec.sv
-      - formal/cc_boxcar/cc_boxcar_spec.sv
-      - formal/cc_delta_counter/cc_delta_counter_spec.sv
-      - formal/cc_ecc_decode/cc_ecc_decode_spec.sv
-      - formal/cc_ecc_encode/cc_ecc_encode_spec.sv
-      - formal/cc_fifo/cc_fifo_spec.sv
-      - formal/cc_gray_to_binary/cc_gray_to_binary_spec.sv
-      - formal/cc_heaviside/cc_heaviside_spec.sv
-      - formal/cc_lzc/cc_lzc_spec.sv
-      - formal/cc_onehot/cc_onehot_spec.sv
-      - formal/cc_onehot_to_bin/cc_onehot_to_bin_spec.sv
-      - formal/cc_plru_tree/cc_plru_tree_spec.sv
-      - formal/cc_popcount/cc_popcount_spec.sv
-      - formal/cc_rr_arb_tree/cc_rr_arb_tree_spec.sv
-      - formal/cc_spill_register_flushable/cc_spill_register_flushable_spec.sv
-      - formal/cc_stream_join_dynamic/cc_stream_join_dynamic_spec.sv
+      - formal/specs/cc_binary_to_gray/cc_binary_to_gray_spec.sv
+      - formal/specs/cc_boxcar/cc_boxcar_spec.sv
+      - formal/specs/cc_delta_counter/cc_delta_counter_spec.sv
+      - formal/specs/cc_ecc_decode/cc_ecc_decode_spec.sv
+      - formal/specs/cc_ecc_encode/cc_ecc_encode_spec.sv
+      - formal/specs/cc_fifo/cc_fifo_spec.sv
+      - formal/specs/cc_gray_to_binary/cc_gray_to_binary_spec.sv
+      - formal/specs/cc_heaviside/cc_heaviside_spec.sv
+      - formal/specs/cc_lzc/cc_lzc_spec.sv
+      - formal/specs/cc_onehot/cc_onehot_spec.sv
+      - formal/specs/cc_onehot_to_bin/cc_onehot_to_bin_spec.sv
+      - formal/specs/cc_plru_tree/cc_plru_tree_spec.sv
+      - formal/specs/cc_popcount/cc_popcount_spec.sv
+      - formal/specs/cc_rr_arb_tree/cc_rr_arb_tree_spec.sv
+      - formal/specs/cc_spill_register_flushable/cc_spill_register_flushable_spec.sv
+      - formal/specs/cc_stream_join_dynamic/cc_stream_join_dynamic_spec.sv
 
   - target: test
     files:

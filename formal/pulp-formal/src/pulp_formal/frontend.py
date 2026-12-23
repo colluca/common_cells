@@ -10,10 +10,13 @@ that slang builds without the properties gives the widths of the ports and the s
 and the spec are read with the bind statements of the specs of the DUT's submodules."""
 
 import dataclasses
+import json
+import re
 import shutil
 
-from . import slang
+from . import slang, source
 from .report import ERROR, FAILED, PROVEN, TIMEOUT, UNSUPPORTED
+from .source import Property
 from .util import run_cmd
 
 # The flavors of property that a design may state, as the runner gives them a meaning.
@@ -28,18 +31,11 @@ class ElaborationError(Exception):
         self.status = status
 
 
-@dataclasses.dataclass(frozen=True)
-class Property:
-    """An assertion, assumption or cover statement."""
-    flavor: str       # assert, assume, cover, or the AST's kind for any other
-    concurrent: bool  # a concurrent property, with a clock; otherwise immediate
-    procedure: str    # the kind of procedure it is in: Initial, Final, AlwaysComb, ...
-
-
 @dataclasses.dataclass
 class Side:
     """The DUT or the spec."""
-    ports: dict       # {name: (direction, width)}
+    ports: dict       # {name: (direction, width)}; for free parameters, the width is the
+                      # declared type, with the localparams it reads expanded
     state: list       # types of the cells that hold state
     properties: list  # Property of every property inside it
 
@@ -52,6 +48,8 @@ class Design:
     packages: list  # names of the packages of the sources
     binds: str      # path of the bind statements
     evidence: str   # log of the elaboration
+    decls: dict = dataclasses.field(default_factory=dict)  # {module: source.Module} of the
+                                                           # DUT and the spec
 
     @property
     def ports(self):
@@ -124,7 +122,101 @@ def elaborate(job, binds):
 
     return Design(side(dut, dut_ast), side(spec, spec_ast),
                   sorted(set(dut_ast.packages) | set(spec_ast.packages)), str(binds),
-                  str(wd / 'netlists.log'))
+                  str(wd / 'netlists.log'), declarations(job))
+
+
+def read_sources(flist):
+    """(modules, packages) declared in the sources of the command file `flist`
+    (`source.read`). Raises ElaborationError if they cannot be read."""
+    try:
+        return source.read(flist)
+    except source.SourceError as e:
+        raise ElaborationError('cannot read the declarations: {}'.format(e))
+
+
+def _sources(job):
+    return job.sources() if job.sources else read_sources(job.scope['flist'])
+
+
+def declarations(job, modules=None):
+    """{module: source.Module} of the DUT and the spec of `job`, as declared in its sources."""
+    if modules is None:
+        modules, _ = _sources(job)
+    out = {}
+    for name in (job.scope['dut'], job.scope['spec']):
+        if name not in modules:
+            raise ElaborationError('module {} is not declared in the sources'.format(name))
+        if modules[name].error:
+            raise ElaborationError(modules[name].error, UNSUPPORTED)
+        out[name] = modules[name]
+    return out
+
+
+def _inside(modules, name, seen):
+    """The modules instantiated inside `name`, at any depth, as declared in `modules`."""
+    for sub in modules[name].instances:
+        if sub not in modules:
+            raise ElaborationError('{} instantiates {}, which is not declared in the '
+                                   'sources'.format(name, sub))
+        if sub not in seen:
+            seen.add(sub)
+            _inside(modules, sub, seen)
+    return seen
+
+
+def declared_submodules(job):
+    """The modules instantiated inside the DUT of `job`, at any depth, in every generate
+    branch, as declared in its sources: the counterpart of `submodules` for free
+    parameters."""
+    modules, _ = _sources(job)
+    return sorted(_inside(modules, job.scope['dut'], set()))
+
+
+def declare(job, binds):
+    """The Design of a job with free parameters, read with the bind statements `binds` (a
+    path) from the declarations in the sources, without elaborating anything. The width of a
+    port is its declared type, with the localparams it reads expanded; the properties are
+    every property statement in the syntax of the DUT and of the modules it instantiates, in
+    every generate branch."""
+    modules, packages = _sources(job)
+    decls = declarations(job, modules)
+
+    def side(name):
+        m = modules[name]
+        props = list(m.properties)
+        for sub in sorted(_inside(modules, name, set())):
+            props += modules[sub].properties
+        ports = {p.name: (p.direction, expand(m, p.type)) for p in m.ports}
+        return Side(ports, [], props)
+    wd = job.workdir / 'frontend'
+    shutil.rmtree(str(wd), ignore_errors=True)
+    wd.mkdir(parents=True)
+    evidence = wd / 'declarations.json'
+    evidence.write_text(json.dumps({n: dataclasses.asdict(m) for n, m in decls.items()},
+                                   indent=1, sort_keys=True) + '\n')
+    return Design(side(job.scope['dut']), side(job.scope['spec']), packages, str(binds),
+                  str(evidence), decls)
+
+
+_NAME = re.compile(r'(?<![A-Za-z0-9_$:.])([A-Za-z_][A-Za-z0-9_$]*)(?![A-Za-z0-9_$]|\s*::)')
+
+
+def expand(module, text, depth=0):
+    """`text` with the localparams of `module` (source.Module) that it reads replaced by their
+    definitions, so that two modules that declare the same public parameters give equal texts
+    for equal types."""
+    if depth > 20:
+        raise ElaborationError('{}: localparams that refer to each other'.format(module.name))
+    local = {p.name: p for p in module.params if not p.public}
+
+    def sub(m):
+        p = local.get(m.group(1))
+        if p is None:
+            return m.group(1)
+        if p.kind == 'localtype':
+            return expand(module, p.default, depth + 1)
+        return '({})'.format(expand(module, p.default, depth + 1))
+    return ' '.join(_NAME.sub(sub, text).split())
 
 
 def inner_properties(job, design):
@@ -164,10 +256,44 @@ def cares(dut_ports, spec_ports, kind):
     return {c[:-len(CARE)]: c for c in care_ports(dut_ports) if c in spec_ports}
 
 
-def interface(dut, spec, kind, ev):
+def free_interface(design, kind):
+    """`interface` for free parameters: the DUT and the spec declare the same public
+    parameters, of the same types, and the ports the kind of spec requires, of the same
+    declared types once their localparams are expanded. Types that differ as text may still
+    be equal for every legal value of the parameters, which is not checked yet: UNSUPPORTED,
+    not FAILED."""
+    dut, spec = design.dut, design.spec
+    ev = design.evidence
+    decls = list(design.decls.values())
+    params = [[(p.name, p.kind, p.type) for p in d.params if p.public] for d in decls]
+    if params[0] != params[-1]:
+        names = [[n for n, _, _ in ps] for ps in params]
+        status = FAILED if names[0] != names[-1] else UNSUPPORTED
+        return {'status': status, 'evidence': ev,
+                'detail': 'the DUT and the spec declare different parameters: {} and {}'.format(
+                    params[0], params[-1])}
+    result = interface(design, kind)
+    if result['status'] == PROVEN:
+        result['detail'] += '; parameters {}, free'.format([n for n, _, _ in params[0]])
+        return result
+    # Names and directions alone: a mismatch there is a genuine one.
+    expected = {n: d for n, (d, _) in expected_spec_ports(dut.ports, kind).items()}
+    allowed = {n for n, (d, _) in care_ports(dut.ports).items()}
+    got = {n: d for n, (d, _) in spec.ports.items()
+           if n in expected or n not in allowed or d != 'output'}
+    if got == expected:
+        result['status'] = UNSUPPORTED
+        result['detail'] = ('the spec has the required ports and directions, but some declared '
+                            'types differ as text; their equality for every legal parameter '
+                            'value is not checked yet: ' + result['detail'])
+    return result
+
+
+def interface(design, kind):
     """The ports of the spec, with their directions and widths, are exactly those that the
     particular kind of spec requires for this DUT (see `expected_spec_ports`), and care masks
     of its outputs (see `care_ports`)."""
+    dut, spec, ev = design.dut, design.spec, design.evidence
     if kind == 'properties' and not any(d == 'output' for d, _ in dut.ports.values()):
         return {'status': FAILED, 'evidence': ev, 'detail': 'the DUT has no outputs'}
     expected = expected_spec_ports(dut.ports, kind)

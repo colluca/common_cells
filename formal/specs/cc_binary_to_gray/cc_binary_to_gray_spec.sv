@@ -22,6 +22,13 @@ module cc_binary_to_gray_spec #(
   output logic [Width-1:0] z_o
 );
 
+  // Legal configurations: at least one bit, and `Width` fits a positive `int`. SV tools read
+  // range bounds as signed 32-bit values, so beyond that `[Width-1:0]` is not `Width` bits wide,
+  // and the loop below, which counts with an `int`, does not run.
+  initial begin
+    legal_width: assume (Width > 0 && Width <= 32'h7FFF_FFFF);
+  end
+
   // Walk down the construction from the most significant bit. At bit `k` the entry is in the
   // list of `k+1`-bit codes, at position `a[k:0]`. In the first half, the entry starts with
   // 0 and continues as entry `a[k-1:0]` of the `k`-bit list. In the second half, it starts

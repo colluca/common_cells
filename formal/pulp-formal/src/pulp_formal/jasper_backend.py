@@ -20,18 +20,18 @@ import shutil
 from pathlib import Path
 
 from . import slang
-from .backend import Backend
+from .backends import Backend
 from .models import DEPENDENT, clocking
 from .report import ERROR, FAILED, PROVEN, TIMEOUT, UNKNOWN
-from .util import run_cmd, tool_version
+from .util import DEFINES, run_cmd, tool_version
 
 
 class JasperBackend(Backend):
     name = 'jasper'
     fragments = ('combinational', 'sequential')
 
-    def versions(self, tools):
-        return {'jasper': tool_version(tools['jasper'], '-version')}
+    def versions(self, jasper, **_):
+        return {'jasper': tool_version(jasper, '-version')}
 
     def prove(self, job, design, checks, proofs):
         models = checks + proofs
@@ -40,7 +40,7 @@ class JasperBackend(Backend):
             file_list(flist, slang.flist_entries(job.scope['flist']))
         except slang.FileListError as e:
             return {m.name: {'status': ERROR, 'evidence': None, 'detail': str(e)}
-                    for m in models}
+                    for m in models}, None
         tops = job.workdir / 'pf_models.sv'
         tops.write_text('\n'.join(m.top for m in models))
         body = ['analyze -sv12 -f {} {} {}'.format(flist, design.binds, tops)]
@@ -54,7 +54,7 @@ class JasperBackend(Backend):
                 expected=sum(1 for p in m.targets
                              if p.procedure not in ('Initial', 'Final')),
                 strip=m.strip)
-        return res
+        return res, None
 
 
 def _tcl(job, model):
@@ -99,10 +99,6 @@ def _dependence(session, model):
 # (`ar_cex`), properties marked proven by a user, and anything undecided are UNKNOWN.
 ASSERT_STATUS = {'proven': PROVEN, 'cex': FAILED}
 COVER_STATUS = {'covered': PROVEN, 'unreachable': FAILED}
-
-# Defined while reading the sources, as the slang frontend defines it: both backends, and
-# slang's AST, then read the same code.
-DEFINES = ('SYNTHESIS',)
 
 # The results file of a session.
 RESULTS = 'results.txt'

@@ -32,19 +32,19 @@ Some IPs have a single canonical specification, and are checked by
 `BACKEND` chooses the pulp-formal backend: `yosys` (the default) checks the combinational
 IPs only, and skips the sequential ones; `jasper` (Cadence Jasper, with `JASPER` its
 command) checks all of them.
-Each `cc_<ip>` has a directory with these files:
+Each `cc_<ip>` has a directory `specs/cc_<ip>/` with these files:
 
 | File | Role |
 |---|---|
-| `cc_<ip>/cc_<ip>_spec.sv` | Canonical spec: a simple model with the same ports as `cc_<ip>`, or assertions on its inputs and outputs. Its assumptions, if any, restrict the inputs it is specified for, and its care masks, if any, the output bits it specifies; see the [pulp-formal README](pulp-formal/README.md). Absent if the RTL is its own spec |
-| `cc_<ip>/scope.yaml` | What is checked: the kind of spec, the parameter values to prove and, for a sequential IP, its clock and reset.` |
+| `specs/cc_<ip>/cc_<ip>_spec.sv` | Canonical spec: a simple model with the same ports as `cc_<ip>`, or assertions on its inputs and outputs. Its assumptions, if any, restrict the inputs it is specified for, and its care masks, if any, the output bits it specifies; see the [pulp-formal README](pulp-formal/README.md). Absent if the RTL is its own spec |
+| `specs/cc_<ip>/scope.yaml` | What is checked: the kind of spec, the parameter values to prove and, for a sequential IP, its clock and reset.` |
 
 Where a separate spec would only restate the RTL, the RTL is its own spec (`spec_kind: rtl`
 in the scope). pulp-formal then only checks that the RTL is a valid spec, and never reports
 it as verified. Its domain, if any, is stated in the RTL with `` `ASSUME_I ``.
 
-`make cc_<ip>.check` (e.g. `make cc_counter.check BACKEND=jasper`)
-runs pulp-formal on `cc_<ip>` and writes `build/cc_<ip>/report.json`, and `make spec_checks`
+`make cc_<ip>.prove` (e.g. `make cc_counter.prove BACKEND=jasper`)
+runs pulp-formal on `cc_<ip>` and writes `build/cc_<ip>/report.json`, and `make spec_prove`
 runs them all. Each
 fails unless every obligation is proven. The checks always run, as their
 dependencies are not tracked; CI reruns all of them on every change.
@@ -54,7 +54,7 @@ absolute path of the scope file of each IP in `SPEC_IPS`. Pass it to `pulp-forma
 `pulp-formal review` with `--manifest` to run on all of these IPs in one call.
 
 `make spec_status` shows the verification status of every IP of the package, from the
-reports of the last `make spec_checks`: which IPs have no spec yet and, for the others, the
+reports of the last `make spec_prove`: which IPs have no spec yet and, for the others, the
 claim and the status of each obligation over their configurations. It proves nothing itself.
 
 To add an IP, write its spec and scope, list the spec in the `formal` target of

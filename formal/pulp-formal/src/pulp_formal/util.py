@@ -7,6 +7,9 @@ import subprocess
 
 # Files that hold HDL sources.
 HDL_SUFFIXES = ('.sv', '.svh', '.v', '.vh')
+# Defined while reading the sources, by the slang frontend and by every backend: they then all
+# read the same code.
+DEFINES = ('SYNTHESIS',)
 
 
 def run_cmd(cmd, cwd, timeout, env=None):

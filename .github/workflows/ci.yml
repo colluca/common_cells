@@ -73,10 +73,11 @@ jobs:
         with:
           # The base revision is needed to compare against.
           fetch-depth: 0
-      - name: Set up Python
-        uses: actions/setup-python@v6
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v7
         with:
-          python-version: '3.x'
+          enable-cache: true
+          cache-dependency-glob: formal/pulp-formal/uv.lock
       # Warns about changes in this pull request that affect a spec, and which thus need manual
       # review.
       - name: Flag changes that need functional review of a spec

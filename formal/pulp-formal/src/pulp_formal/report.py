@@ -8,6 +8,7 @@ import json
 import time
 from pathlib import Path
 
+from .backends import CONCRETE, FREE
 from .scope import configurations
 
 # Status of a single obligation. Only PROVEN counts towards a claim.
@@ -27,8 +28,14 @@ UNVERIFIED = 'UNVERIFIED'
 # for every declared configuration. Nothing was proven against it, so it is not "verified".
 RTL_AS_SPEC = 'RTL_AS_SPEC_FOR_DECLARED_CONFIGURATIONS'
 
+# The claims of a free binding (the `lean` backend): every obligation is proven for every value
+# of the public parameters, of their declared types, that satisfies the parameter-only
+# assumptions of the canonical spec; not for the values of a grid.
+VERIFIED_DOMAIN = 'VERIFIED_FOR_DECLARED_PARAMETER_DOMAIN'
+RTL_AS_SPEC_DOMAIN = 'RTL_AS_SPEC_FOR_DECLARED_PARAMETER_DOMAIN'
+
 # The claims for which every declared obligation is proven.
-ACCEPTED = (VERIFIED, RTL_AS_SPEC)
+ACCEPTED = (VERIFIED, RTL_AS_SPEC, VERIFIED_DOMAIN, RTL_AS_SPEC_DOMAIN)
 
 
 class Report:
@@ -47,6 +54,10 @@ class Report:
         self.tools = tools
         self.scope = None
         self.obligations = []
+        # FREE for a run that covers every value of the parameters; then `coverage` says
+        # which (parameters, legality), as the backend gives it (`Backend.prove`).
+        self.binding = CONCRETE
+        self.coverage = None
 
     def set_scope(self, scope, error=None):
         """Record the loaded scope or, if `scope` is None, the error that prevented
@@ -93,16 +104,34 @@ class Report:
         return blockers
 
     @property
+    def free(self):
+        return self.binding == FREE
+
+    @property
     def claim(self):
         # An RTL-as-spec IP is never "verified", not even in part.
+        if self.free:
+            if self.blockers:
+                return UNVERIFIED
+            return RTL_AS_SPEC_DOMAIN if self.rtl_as_spec else VERIFIED_DOMAIN
         if not self.blockers:
             return RTL_AS_SPEC if self.rtl_as_spec else VERIFIED
         if self.scope_ok and self.proven_configurations and not self.rtl_as_spec:
             return PARTIAL
         return UNVERIFIED
 
+    @property
+    def prepared(self):
+        """`prepare` built the propositions: no obligation failed (MISSING is unproven, as
+        expected)."""
+        return all(o['status'] in (PROVEN, MISSING) for o in self.obligations)
+
     def domain(self):
-        """The parameter values of the scope, and the configurations proven."""
+        """The parameter values of the scope, and the configurations proven; for a free
+        binding, the scope's grid, which it does not use (the parameters it leaves free, and
+        their legal values, are in `coverage`)."""
+        if self.free:
+            return {'binding': FREE, 'scope_grid_unused': self.scope['parameters']}
         return {
             'parameters': self.scope['parameters'],
             'declared_configurations': len(list(configurations(self.scope))),
@@ -110,11 +139,15 @@ class Report:
         }
 
     def to_dict(self):
-        d = {'generated_at': self.generated_at,
-             'tools': self.tools, 'ip': self.ip, 'claim': self.claim,
-             'blockers': self.blockers,
-             # Wall-clock seconds of the run on the IP, up to its report.
-             'wall_time': round(time.monotonic() - self.started, 1)}
+        d = {}
+        if self.free:
+            d = {'schema_version': 2, 'backend': self.tools.get('backend'),
+                 'coverage': self.coverage}
+        d.update({'generated_at': self.generated_at,
+                  'tools': self.tools, 'ip': self.ip, 'claim': self.claim,
+                  'blockers': self.blockers,
+                  # Wall-clock seconds of the run on the IP, up to its report.
+                  'wall_time': round(time.monotonic() - self.started, 1)})
         if self.scope:
             d['spec'] = {'module': self.scope['spec'], 'kind': self.scope['spec_kind']}
             d['domain'] = self.domain()
@@ -126,6 +159,10 @@ class Report:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(self.to_dict(), indent=2) + '\n')
 
+    def print_preparation(self, path):
+        state = 'prepared' if self.prepared else 'not prepared'
+        print('{}: propositions {}, see {}'.format(self.ip, state, path))
+
     def print_summary(self, path):
         counts = {}
         for o in self.obligations:
@@ -133,7 +170,18 @@ class Report:
         print('{}: {}'.format(self.ip, self.claim))
         print('  obligations:   {}'.format(', '.join('{} {}'.format(v, k)
                                                      for k, v in sorted(counts.items()))))
-        if self.scope:
+        if self.scope and self.free:
+            cov = self.coverage or {}
+            print('  spec: {} ({})'.format(self.scope['spec'], self.scope['spec_kind']))
+            print('  parameters: free, of their declared types: {}'.format('; '.join(
+                '{} {}'.format(n, v['sv_type']) for n, v in (cov.get('parameters') or {}).items())
+                or 'none'))
+            legal = (cov.get('legality') or {}).get('assumptions', [])
+            print('  legal values: {}'.format('; '.join(
+                '{}: {}'.format(a['id'], a['predicate']) for a in legal) or
+                'every value (no parameter-only assumption)'))
+            print('  scope grid: not used')
+        elif self.scope:
             d = self.domain()
             print('  spec: {} ({})'.format(self.scope['spec'], self.scope['spec_kind']))
             print('  configurations proven: {} of {} declared'.format(

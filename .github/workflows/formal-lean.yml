@@ -1,0 +1,94 @@
+# Copyright 2026 ETH Zurich and University of Bologna.
+# Licensed under the Apache License, Version 2.0, see LICENSE for details.
+# SPDX-License-Identifier: Apache-2.0
+
+# Lean proofs with free parameters (pulp-formal's lean backend and sv2lean): rechecks the
+# checked-in proofs noninteractively on the pinned Lean toolchain, and runs the tests of
+# sv2lean (with Verilator for its differential tests) and of the lean backend. No AI calls, no
+# Yosys or Jasper. uv installs sv2lean and pulp-formal from their lockfiles, with Python 3.12
+# (SV2LEAN_PYTHON and PULP_FORMAL_PYTHON in their Make fragments).
+
+name: formal-lean
+
+on:
+  push:
+    branches:
+      - 'v*-dev'
+      - master
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  lean:
+    name: Lean proofs
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+      - name: Install Bender
+        uses: pulp-platform/pulp-actions/bender-install@v2.5.1
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+          cache-dependency-glob: |
+            formal/pulp-formal/uv.lock
+            formal/sv2lean/uv.lock
+      # The differential tests of sv2lean simulate with Verilator (5.x, for --binary).
+      - name: Install Verilator
+        run: sudo apt-get update && sudo apt-get install -y verilator
+      - name: Install elan
+        run: |
+          set -euo pipefail
+          curl -sSfL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh \
+            | sh -s -- -y --default-toolchain none
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+      # The toolchain changes only with lean-toolchain, so an edit of the Lean sources does
+      # not save another copy of it.
+      - name: Cache the Lean toolchain
+        uses: actions/cache@v4
+        with:
+          path: ~/.elan/toolchains
+          key: lean-toolchain-${{ hashFiles('formal/sv2lean/lean/lean-toolchain') }}
+      - name: Cache the Lean packages
+        uses: actions/cache@v4
+        with:
+          path: formal/sv2lean/lean/.lake
+          key: lean-lake-${{ hashFiles('formal/sv2lean/lean/lean-toolchain', 'formal/sv2lean/lean/lake-manifest.json', 'formal/sv2lean/lean/**/*.lean') }}
+          restore-keys: lean-lake-
+      # Each step records its wall-clock time in the job summary.
+      - name: Build SVCore and ASIClib (sv2lean_lean)
+        run: |
+          start=$(date +%s)
+          make -C formal sv2lean_lean
+          echo "- Build of SVCore and ASIClib (sv2lean_lean): $(( $(date +%s) - start )) s" >> "$GITHUB_STEP_SUMMARY"
+      - name: Test sv2lean (sv2lean_test)
+        run: |
+          start=$(date +%s)
+          make -C formal sv2lean_test
+          echo "- Tests of sv2lean (sv2lean_test): $(( $(date +%s) - start )) s" >> "$GITHUB_STEP_SUMMARY"
+      - name: Test the lean backend of pulp-formal (pulp_formal_test BACKEND=lean)
+        run: |
+          start=$(date +%s)
+          make -C formal pulp_formal_test BACKEND=lean
+          echo "- Tests of the lean backend (pulp_formal_test BACKEND=lean): $(( $(date +%s) - start )) s" >> "$GITHUB_STEP_SUMMARY"
+      # Strict: a broken link or reference in the docstrings fails the step.
+      - name: Build the docs of sv2lean (sv2lean_docs)
+        run: |
+          start=$(date +%s)
+          make -C formal sv2lean_docs
+          echo "- Docs of sv2lean (sv2lean_docs): $(( $(date +%s) - start )) s" >> "$GITHUB_STEP_SUMMARY"
+      - name: Prove with Lean (lean_prove)
+        run: |
+          start=$(date +%s)
+          make -C formal lean_prove
+          echo "- Lean proofs (lean_prove): $(( $(date +%s) - start )) s" >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload the reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: lean-reports
+          path: formal/build/*/report.json

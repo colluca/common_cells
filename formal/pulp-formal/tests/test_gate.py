@@ -106,6 +106,8 @@ def test_extra_output_fails_interface(fx):
     add_extra_output(fx)
     rc, report = fx.prove(widths='2')
     assert all_equal(report, 'interface', (2,), FAILED)
+    # A spec port the DUT lacks has no type in a model: the spec is not checked either.
+    assert all_equal(report, 'spec.determinism', (2,), MISSING)
     assert all_equal(report, 'conformance', (2,), MISSING)
     assert_not_accepted(rc, report)
 
