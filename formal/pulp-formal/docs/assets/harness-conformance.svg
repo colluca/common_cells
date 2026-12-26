@@ -1,0 +1,49 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 -30 600 182" font-family="Roboto, Helvetica, Arial, sans-serif" font-size="14" role="img" aria-label="The same free input x goes to the specification, the golden model, and to the implementation, under verification. The top module compares the actual outputs to the expected ones, on the bits that the specification leaves unmasked.">
+  <!-- The harness of conformance for an executable spec. conformance.svg is the same picture as an
+       introduction, without the top module and the care masks. -->
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#555"/>
+    </marker>
+  </defs>
+
+  <!-- The top module: its inputs are free -->
+  <rect x="104" y="-28" width="440" height="178" rx="6" fill="#f5f5f5" stroke="#bbb" stroke-width="1.5"/>
+  <text x="114" y="-11" fill="#555" font-size="12">Top module</text>
+
+  <!-- Input x, to both the specification and the implementation -->
+  <text x="20" y="78" fill="#222">input <tspan font-style="italic" font-family="Georgia, serif">x</tspan></text>
+  <circle cx="124" cy="73" r="3" fill="#555"/>
+  <g stroke="#555" stroke-width="1.5" fill="none">
+    <path d="M78,73 H124"/>
+    <path d="M124,73 V32 H198" marker-end="url(#arrow)"/>
+    <path d="M124,73 V114 H198" marker-end="url(#arrow)"/>
+  </g>
+
+  <!-- Specification: the golden model -->
+  <rect x="200" y="8" width="160" height="48" rx="6" fill="#fff" stroke="#888" stroke-width="1.5"/>
+  <text x="280" y="28" text-anchor="middle" fill="#222" font-weight="bold">Specification</text>
+  <text x="280" y="46" text-anchor="middle" fill="#555" font-size="12">the golden model</text>
+
+  <!-- Implementation: under verification -->
+  <rect x="200" y="90" width="160" height="48" rx="6" fill="#fff" stroke="#888" stroke-width="1.5"/>
+  <text x="280" y="110" text-anchor="middle" fill="#222" font-weight="bold">Implementation</text>
+  <text x="280" y="128" text-anchor="middle" fill="#555" font-size="12">under verification</text>
+
+  <!-- Outputs and care masks, to the comparison -->
+  <g stroke="#555" stroke-width="1.5" fill="none" marker-end="url(#arrow)">
+    <path d="M360,20 H498 V62"/>
+    <path d="M360,44 H444 V62"/>
+    <path d="M360,124 H471 V104"/>
+  </g>
+  <g fill="#555" font-size="12" text-anchor="middle">
+    <text x="400" y="14">expected</text>
+    <text x="400" y="38">care masks</text>
+    <text x="400" y="118">actual</text>
+  </g>
+
+  <!-- The assertion of the top module -->
+  <rect x="416" y="64" width="110" height="38" rx="6" fill="#fff" stroke="#888" stroke-width="1.5"/>
+  <text x="471" y="81" text-anchor="middle" fill="#222" font-weight="bold">assert equal</text>
+  <text x="471" y="97" text-anchor="middle" fill="#555" font-size="12">where unmasked</text>
+</svg>

@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 -30 600 112" font-family="Roboto, Helvetica, Arial, sans-serif" font-size="14" role="img" aria-label="The specification reads a free input x and, for a predicate, a free output y of the DUT. A cover statement of the top module is always true: it is reachable if some input satisfies the assumptions of the specification.">
+  <!-- The harness of spec.domain. The cover is always true, so only the assumptions of the spec can make
+       it unreachable. -->
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#555"/>
+    </marker>
+  </defs>
+
+  <!-- The top module: its inputs are free -->
+  <rect x="104" y="-28" width="488" height="108" rx="6" fill="#f5f5f5" stroke="#bbb" stroke-width="1.5"/>
+  <text x="114" y="-11" fill="#555" font-size="12">Top module</text>
+
+  <!-- Input x and output y of the DUT, which a predicate reads -->
+  <text x="20" y="27" fill="#222">input <tspan font-style="italic" font-family="Georgia, serif">x</tspan></text>
+  <path d="M78,22 H198" stroke="#555" stroke-width="1.5" fill="none" marker-end="url(#arrow)"/>
+  <text x="20" y="53" fill="#222">output <tspan font-style="italic" font-family="Georgia, serif">y</tspan></text>
+  <text x="20" y="68" fill="#555" font-size="11">predicate only</text>
+  <path d="M86,48 H198" stroke="#555" stroke-width="1.5" fill="none" stroke-dasharray="5 4" marker-end="url(#arrow)"/>
+
+  <!-- The spec -->
+  <rect x="200" y="8" width="160" height="56" rx="6" fill="#fff" stroke="#888" stroke-width="1.5"/>
+  <text x="280" y="41" text-anchor="middle" fill="#222" font-weight="bold">Specification</text>
+
+  <!-- Cover and verdict -->
+  <rect x="386" y="20" width="84" height="32" rx="6" fill="#fff" stroke="#888" stroke-width="1.5"/>
+  <text x="428" y="41" text-anchor="middle" fill="#222">cover (1)</text>
+  <path d="M470,36 H498" stroke="#555" stroke-width="1.5" fill="none" marker-end="url(#arrow)"/>
+  <text x="504" y="41" fill="#222" font-weight="bold">reachable?</text>
+</svg>

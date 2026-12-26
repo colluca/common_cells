@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 -30 600 166" font-family="Roboto, Helvetica, Arial, sans-serif" font-size="14" role="img" aria-label="Two copies of the executable model, a and b, read the same free input x. The top module asserts that their outputs are equal, on the unmasked bits, and so are their care masks.">
+  <!-- The harness of spec.determinism for an executable spec. -->
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#555"/>
+    </marker>
+  </defs>
+
+  <!-- The top module: its inputs are free -->
+  <rect x="104" y="-28" width="440" height="162" rx="6" fill="#f5f5f5" stroke="#bbb" stroke-width="1.5"/>
+  <text x="114" y="-11" fill="#555" font-size="12">Top module</text>
+
+  <!-- Input x, to both copies -->
+  <text x="20" y="70" fill="#222">input <tspan font-style="italic" font-family="Georgia, serif">x</tspan></text>
+  <circle cx="120" cy="65" r="3" fill="#555"/>
+  <path d="M78,65 H120" stroke="#555" stroke-width="1.5" fill="none"/>
+  <path d="M120,65 V32 H198" stroke="#555" stroke-width="1.5" fill="none" marker-end="url(#arrow)"/>
+  <path d="M120,65 V98 H198" stroke="#555" stroke-width="1.5" fill="none" marker-end="url(#arrow)"/>
+
+  <!-- The two copies of the spec -->
+  <rect x="200" y="8" width="160" height="48" rx="6" fill="#fff" stroke="#888" stroke-width="1.5"/>
+  <text x="280" y="28" text-anchor="middle" fill="#222" font-weight="bold">Specification</text>
+  <text x="280" y="46" text-anchor="middle" fill="#555" font-size="12">copy <tspan font-style="italic" font-family="Georgia, serif">a</tspan></text>
+  <rect x="200" y="74" width="160" height="48" rx="6" fill="#fff" stroke="#888" stroke-width="1.5"/>
+  <text x="280" y="94" text-anchor="middle" fill="#222" font-weight="bold">Specification</text>
+  <text x="280" y="112" text-anchor="middle" fill="#555" font-size="12">copy <tspan font-style="italic" font-family="Georgia, serif">b</tspan></text>
+
+  <!-- Outputs and care masks, to the comparison -->
+  <path d="M360,22 H471 V41" stroke="#555" stroke-width="1.5" fill="none" marker-end="url(#arrow)"/>
+  <path d="M360,108 H471 V89" stroke="#555" stroke-width="1.5" fill="none" marker-end="url(#arrow)"/>
+  <text x="416" y="16" text-anchor="middle" fill="#555" font-size="12">outputs, care masks</text>
+  <text x="416" y="123" text-anchor="middle" fill="#555" font-size="12">outputs, care masks</text>
+
+  <!-- The assertion of the top module -->
+  <rect x="416" y="43" width="110" height="44" rx="6" fill="#fff" stroke="#888" stroke-width="1.5"/>
+  <text x="471" y="63" text-anchor="middle" fill="#222" font-weight="bold">assert equal</text>
+  <text x="471" y="79" text-anchor="middle" fill="#555" font-size="12">where unmasked</text>
+</svg>

@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 -30 600 166" font-family="Roboto, Helvetica, Arial, sans-serif" font-size="14" role="img" aria-label="Two copies of the predicate, a and b, read the same free input x and the same free output y of the DUT. The top module asserts that their care masks are equal.">
+  <!-- The harness of spec.determinism for a predicate, whose only outputs are its care masks. -->
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#555"/>
+    </marker>
+  </defs>
+
+  <!-- The top module: its inputs are free -->
+  <rect x="104" y="-28" width="440" height="162" rx="6" fill="#f5f5f5" stroke="#bbb" stroke-width="1.5"/>
+  <text x="114" y="-11" fill="#555" font-size="12">Top module</text>
+
+  <!-- Input x, to both copies -->
+  <text x="20" y="49" fill="#222">input <tspan font-style="italic" font-family="Georgia, serif">x</tspan></text>
+  <circle cx="120" cy="44" r="3" fill="#555"/>
+  <path d="M78,44 H120" stroke="#555" stroke-width="1.5" fill="none"/>
+  <path d="M120,44 V22 H198" stroke="#555" stroke-width="1.5" fill="none" marker-end="url(#arrow)"/>
+  <path d="M120,44 V108 H198" stroke="#555" stroke-width="1.5" fill="none" marker-end="url(#arrow)"/>
+
+  <!-- Output y of the DUT, free too, to both copies -->
+  <text x="20" y="83" fill="#222">output <tspan font-style="italic" font-family="Georgia, serif">y</tspan></text>
+  <circle cx="145" cy="78" r="3" fill="#555"/>
+  <path d="M86,78 H145" stroke="#555" stroke-width="1.5" fill="none"/>
+  <path d="M145,78 V42 H198" stroke="#555" stroke-width="1.5" fill="none" marker-end="url(#arrow)"/>
+  <path d="M145,78 V88 H198" stroke="#555" stroke-width="1.5" fill="none" marker-end="url(#arrow)"/>
+
+  <!-- The two copies of the spec -->
+  <rect x="200" y="8" width="160" height="48" rx="6" fill="#fff" stroke="#888" stroke-width="1.5"/>
+  <text x="280" y="28" text-anchor="middle" fill="#222" font-weight="bold">Specification</text>
+  <text x="280" y="46" text-anchor="middle" fill="#555" font-size="12">copy <tspan font-style="italic" font-family="Georgia, serif">a</tspan></text>
+  <rect x="200" y="74" width="160" height="48" rx="6" fill="#fff" stroke="#888" stroke-width="1.5"/>
+  <text x="280" y="94" text-anchor="middle" fill="#222" font-weight="bold">Specification</text>
+  <text x="280" y="112" text-anchor="middle" fill="#555" font-size="12">copy <tspan font-style="italic" font-family="Georgia, serif">b</tspan></text>
+
+  <!-- Care masks, to the comparison -->
+  <path d="M360,22 H471 V41" stroke="#555" stroke-width="1.5" fill="none" marker-end="url(#arrow)"/>
+  <path d="M360,108 H471 V89" stroke="#555" stroke-width="1.5" fill="none" marker-end="url(#arrow)"/>
+  <text x="400" y="16" text-anchor="middle" fill="#555" font-size="12">care masks</text>
+  <text x="400" y="123" text-anchor="middle" fill="#555" font-size="12">care masks</text>
+
+  <!-- The assertion of the top module -->
+  <rect x="416" y="43" width="110" height="44" rx="6" fill="#fff" stroke="#888" stroke-width="1.5"/>
+  <text x="471" y="70" text-anchor="middle" fill="#222" font-weight="bold">assert equal</text>
+</svg>

@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 700 128" font-family="Roboto, Helvetica, Arial, sans-serif" font-size="14" role="img" aria-label="Conformance to a predicate: the input x goes to the implementation, under verification, which gives the actual output y. The specification, the predicate P, reads both x and y, and checks whether y is correct for x, for every input x that the IP may receive.">
+  <!-- The counterpart of conformance.svg for a predicate spec: the specification computes no
+       output of its own, but reads the input and the output of the implementation, and checks
+       that the output is correct for the input. -->
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#555"/>
+    </marker>
+  </defs>
+
+  <!-- Input x, to both the implementation and the specification -->
+  <text x="20" y="69" fill="#222">input <tspan font-style="italic" font-family="Georgia, serif">x</tspan></text>
+  <circle cx="110" cy="64" r="3" fill="#555"/>
+  <g stroke="#555" stroke-width="1.5" fill="none">
+    <path d="M78,64 H110"/>
+    <path d="M110,64 V31 H418" marker-end="url(#arrow)"/>
+    <path d="M110,64 V97 H158" marker-end="url(#arrow)"/>
+  </g>
+
+  <!-- Implementation: under verification -->
+  <rect x="160" y="74" width="180" height="46" rx="6" fill="#fff" stroke="#888" stroke-width="1.5"/>
+  <text x="250" y="93" text-anchor="middle" fill="#222" font-weight="bold">Implementation</text>
+  <text x="250" y="111" text-anchor="middle" fill="#555" font-size="12">under verification</text>
+
+  <!-- Actual output y, to the specification -->
+  <path d="M340,97 H418" stroke="#555" stroke-width="1.5" fill="none" marker-end="url(#arrow)"/>
+  <text x="350" y="91" fill="#555" font-size="12">actual <tspan font-style="italic" font-family="Georgia, serif">y</tspan></text>
+
+  <!-- Specification: the predicate, which reads both the input and the output -->
+  <rect x="420" y="8" width="150" height="112" rx="6" fill="#fff" stroke="#888" stroke-width="1.5"/>
+  <text x="495" y="59" text-anchor="middle" fill="#222" font-weight="bold">Specification</text>
+  <text x="510" y="78" text-anchor="end" fill="#555" font-size="12">the predicate</text>
+  <text x="515" y="78" fill="#222" font-style="italic" font-family="Georgia, serif">P(x, y)</text>
+
+  <!-- Verdict -->
+  <path d="M570,64 H614" stroke="#555" stroke-width="1.5" fill="none" marker-end="url(#arrow)"/>
+  <text x="620" y="69" fill="#222" font-weight="bold">correct?</text>
+</svg>
