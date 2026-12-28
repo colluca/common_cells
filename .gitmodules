@@ -1,0 +1,8 @@
+[submodule "formal/sv2lean"]
+	path = formal/sv2lean
+	url = https://github.com/colluca/sv2lean.git
+	branch = main
+[submodule "formal/pulp-formal"]
+	path = formal/pulp-formal
+	url = https://github.com/colluca/pulp-formal.git
+	branch = main

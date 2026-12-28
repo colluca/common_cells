@@ -3,10 +3,10 @@
 # SPDX-License-Identifier: Apache-2.0
 
 # Lean proofs with free parameters (pulp-formal's sv2lean backend): rechecks the
-# checked-in proofs noninteractively on the pinned Lean toolchain, and runs the tests of
-# sv2lean (with Verilator for its differential tests) and of the sv2lean backend, and builds the
-# docs of both. No AI calls, no Yosys or Jasper. uv installs sv2lean and pulp-formal from their
-# lockfiles, with Python 3.12 (SV2LEAN_PYTHON and PULP_FORMAL_PYTHON in their Make fragments).
+# checked-in proofs noninteractively on the pinned Lean toolchain. No AI calls, no Yosys or
+# Jasper. uv installs sv2lean and pulp-formal from their lockfiles, with Python 3.12
+# (SV2LEAN_PYTHON and PULP_FORMAL_PYTHON in their Make fragments). The tests and the docs of both
+# tools run in their own repositories.
 
 name: formal-lean
 
@@ -28,6 +28,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v6
+        with:
+          submodules: true
       - name: Install Bender
         uses: pulp-platform/pulp-actions/bender-install@v2.5.1
       - name: Set up uv
@@ -37,9 +39,6 @@ jobs:
           cache-dependency-glob: |
             formal/pulp-formal/uv.lock
             formal/sv2lean/uv.lock
-      # The differential tests of sv2lean simulate with Verilator (5.x, for --binary).
-      - name: Install Verilator
-        run: sudo apt-get update && sudo apt-get install -y verilator
       - name: Install elan
         run: |
           set -euo pipefail
@@ -65,27 +64,6 @@ jobs:
           start=$(date +%s)
           make -C formal sv2lean_lean
           echo "- Build of SVCore and ASIClib (sv2lean_lean): $(( $(date +%s) - start )) s" >> "$GITHUB_STEP_SUMMARY"
-      - name: Test sv2lean (sv2lean_test)
-        run: |
-          start=$(date +%s)
-          make -C formal sv2lean_test
-          echo "- Tests of sv2lean (sv2lean_test): $(( $(date +%s) - start )) s" >> "$GITHUB_STEP_SUMMARY"
-      - name: Test the sv2lean backend of pulp-formal (pulp_formal_test BACKEND=sv2lean)
-        run: |
-          start=$(date +%s)
-          make -C formal pulp_formal_test BACKEND=sv2lean
-          echo "- Tests of the sv2lean backend (pulp_formal_test BACKEND=sv2lean): $(( $(date +%s) - start )) s" >> "$GITHUB_STEP_SUMMARY"
-      # Strict: a broken link or reference in the docstrings fails the step.
-      - name: Build the docs of sv2lean (sv2lean_docs)
-        run: |
-          start=$(date +%s)
-          make -C formal sv2lean_docs
-          echo "- Docs of sv2lean (sv2lean_docs): $(( $(date +%s) - start )) s" >> "$GITHUB_STEP_SUMMARY"
-      - name: Build the docs of pulp-formal (pulp_formal_docs)
-        run: |
-          start=$(date +%s)
-          make -C formal pulp_formal_docs
-          echo "- Docs of pulp-formal (pulp_formal_docs): $(( $(date +%s) - start )) s" >> "$GITHUB_STEP_SUMMARY"
       - name: Prove with Lean (lean_prove)
         run: |
           start=$(date +%s)

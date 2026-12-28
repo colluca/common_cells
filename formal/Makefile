@@ -63,10 +63,15 @@ $(FORMAL_FLIST): ../Bender.yml ../Bender.lock cc_cdc_reset_ctrlr_half_properties
 	cd .. && $(BENDER) script flist-plus -t formal -D ASSERTS_OVERRIDE_ON > formal/$@
 
 # pulp-formal and sv2lean, with their installations, tests and docs, come from the fragments in
-# their own directories; this Makefile has what is about common_cells: its sources, its IPs and
-# the runs of the tools on them.
+# their own repositories; this Makefile has what is about common_cells: its sources, its IPs and
+# the runs of the tools on them. The repositories are git submodules, which make checks out here
+# if they are missing.
 PULP_FORMAL_BUILDDIR := $(FORMAL_BUILDDIR)
 SV2LEAN_BUILDDIR     := $(FORMAL_BUILDDIR)
+
+sv2lean/sv2lean.mk pulp-formal/pulp-formal.mk:
+	git submodule update --init $(@D)
+
 include sv2lean/sv2lean.mk
 include pulp-formal/pulp-formal.mk
 

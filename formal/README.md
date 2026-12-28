@@ -28,8 +28,8 @@ part of `make all`:
 
 ### Spec-based verification with pulp-formal
 Some IPs have a single canonical specification, and are checked by
-[pulp-formal](pulp-formal/README.md). They are listed in `SPEC_IPS` in the `Makefile`.
-The [tutorial](pulp-formal/docs/tutorial.md) of pulp-formal verifies one of them, `cc_lzc`, step by step.
+[pulp-formal](https://github.com/colluca/pulp-formal). They are listed in `SPEC_IPS` in the `Makefile`.
+The [tutorial](https://github.com/colluca/pulp-formal/blob/main/docs/tutorial.md) of pulp-formal verifies one of them, `cc_lzc`, step by step.
 `BACKEND` chooses the pulp-formal backend: `yosys` (the default) checks the combinational
 IPs only, and skips the sequential ones; `jasper` (Cadence Jasper, with `JASPER` its
 command) checks all of them.
@@ -37,7 +37,7 @@ Each `cc_<ip>` has a directory `specs/cc_<ip>/` with these files:
 
 | File | Role |
 |---|---|
-| `specs/cc_<ip>/cc_<ip>_spec.sv` | Canonical spec: a simple model with the same ports as `cc_<ip>`, or assertions on its inputs and outputs. Its assumptions, if any, restrict the inputs it is specified for, and its care masks, if any, the output bits it specifies; see [Specifications](pulp-formal/docs/specs.md) in the pulp-formal docs. Absent if the RTL is its own spec |
+| `specs/cc_<ip>/cc_<ip>_spec.sv` | Canonical spec: a simple model with the same ports as `cc_<ip>`, or assertions on its inputs and outputs. Its assumptions, if any, restrict the inputs it is specified for, and its care masks, if any, the output bits it specifies; see [Specifications](https://github.com/colluca/pulp-formal/blob/main/docs/specs.md) in the pulp-formal docs. Absent if the RTL is its own spec |
 | `specs/cc_<ip>/scope.yaml` | What is checked: the kind of spec, the parameter values to prove and, for a sequential IP, its clock and reset.` |
 
 Where a separate spec would only restate the RTL, the RTL is its own spec (`spec_kind: rtl`
@@ -76,3 +76,21 @@ staged, unstaged and untracked changes) for all IPs with a spec, or for a single
     make cc_<ip>.review [REVIEW_BASE=<revision>] [REVIEW_HEAD=<revision>]
 
 With `REVIEW_HEAD`, the changes up to that revision are reviewed instead, as in CI.
+
+### Working on pulp-formal and sv2lean
+[pulp-formal](https://github.com/colluca/pulp-formal) and
+[sv2lean](https://github.com/colluca/sv2lean), which translates the IPs to Lean for it, are git
+submodules, in `pulp-formal/` and `sv2lean/`. `make` checks them out if they are missing, at the
+revisions that this repository records, and installs them in editable mode: a change in either
+directory takes effect on the next `make`.
+
+A new checkout is not on a branch. To change one of the tools, switch to `main` first, commit and
+push there, and then commit its new revision in this repository:
+
+    git -C formal/sv2lean switch main
+    git -C formal/sv2lean commit -a && git -C formal/sv2lean push
+    git add formal/sv2lean && git commit
+
+With `git config push.recurseSubmodules check`, git refuses to push this repository while it
+records a revision that is not pushed yet. To update both tools to the latest `main`, run
+`git submodule update --remote --merge`.

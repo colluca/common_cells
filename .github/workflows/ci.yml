@@ -73,6 +73,8 @@ jobs:
         with:
           # The base revision is needed to compare against.
           fetch-depth: 0
+          # pulp-formal, which does the review.
+          submodules: true
       - name: Set up uv
         uses: astral-sh/setup-uv@v7
         with:

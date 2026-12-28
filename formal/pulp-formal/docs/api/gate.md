@@ -1,1 +1,0 @@
-::: pulp_formal.gate
