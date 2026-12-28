@@ -158,8 +158,8 @@ theorem determinism : Propositions.determinism := by
   rw [ofBool_beq_eq_one]
   obtain ⟨hA, -⟩ := spec_widths (Gen.pf_determinism.i_a.params p) h0 h1
   obtain ⟨hB, -⟩ := spec_widths (Gen.pf_determinism.i_b.params p) h0 h1
-  have hT : Gen.pf_determinism.W_in_a_i p = p.Width.toNat := by
-    unfold Gen.pf_determinism.W_in_a_i Gen.pf_determinism.msb_in_a_i
+  have hT : Gen.pf_determinism.W_a_i p = p.Width.toNat := by
+    unfold Gen.pf_determinism.W_a_i Gen.pf_determinism.msb_a_i
     exact rangeWidth_sub_one h0 h1
   apply BitVec.eq_of_getLsbD_eq
   intro k hk
@@ -180,8 +180,8 @@ theorem conformance : Propositions.conformance := by
   rw [ofBool_beq_eq_one]
   obtain ⟨hD, -, -⟩ := dut_widths (Gen.pf_conformance.i_dut.params p) h0 h1
   obtain ⟨hS, -⟩ := spec_widths (Gen.pf_conformance.i_spec.params p) h0 h1
-  have hT : Gen.pf_conformance.W_in_a_i p = p.Width.toNat := by
-    unfold Gen.pf_conformance.W_in_a_i Gen.pf_conformance.msb_in_a_i
+  have hT : Gen.pf_conformance.W_a_i p = p.Width.toNat := by
+    unfold Gen.pf_conformance.W_a_i Gen.pf_conformance.msb_a_i
     exact rangeWidth_sub_one h0 h1
   apply BitVec.eq_of_getLsbD_eq
   intro k hk

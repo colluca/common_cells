@@ -1210,8 +1210,8 @@ theorem determinism : Propositions.determinism := by
   rw [Gen.pf_determinism.run]
   dsimp only
   obtain ⟨he, hx⟩ := (spec_correct (q := Gen.pf_determinism.i_a.params p) h0 h1
-    (Op.resize _ i.in_in_i) c.i_a__scan).unique
-    (spec_correct (q := Gen.pf_determinism.i_b.params p) h0 h1 (Op.resize _ i.in_in_i)
+    (Op.resize _ i.in_i) c.i_a__scan).unique
+    (spec_correct (q := Gen.pf_determinism.i_b.params p) h0 h1 (Op.resize _ i.in_i)
       c.i_b__scan)
   rw [Op.eq, ofBool_beq_eq_one, he]
   rw [resize_congr hx]
@@ -1224,13 +1224,13 @@ theorem conformance : Propositions.conformance := by
       Gen.cc_lzc_spec.W_in_i (Gen.pf_conformance.i_spec.params p) := by
     unfold Gen.cc_lzc.W_in_i Gen.cc_lzc_spec.W_in_i; rfl
   have input : scan p.Mode (Op.resize (Gen.cc_lzc.W_in_i (Gen.pf_conformance.i_dut.params p))
-      i.in_in_i) = scan p.Mode (Op.resize (Gen.cc_lzc_spec.W_in_i
-        (Gen.pf_conformance.i_spec.params p)) i.in_in_i) := by rw [widths]
+      i.in_i) = scan p.Mode (Op.resize (Gen.cc_lzc_spec.W_in_i
+        (Gen.pf_conformance.i_spec.params p)) i.in_i) := by rw [widths]
   have dut := dut_correct (r := Gen.pf_conformance.i_dut.params p) h0 h1
-    (Op.resize _ i.in_in_i) ⟨c.i_dut__in_tmp, c.i_dut__index_lut, c.i_dut__sel_nodes,
+    (Op.resize _ i.in_i) ⟨c.i_dut__in_tmp, c.i_dut__index_lut, c.i_dut__sel_nodes,
       c.i_dut__index_nodes, c.i_dut__cnt_o⟩
   have spec := spec_correct (q := Gen.pf_conformance.i_spec.params p) h0 h1
-    (Op.resize _ i.in_in_i) c.i_spec__scan
+    (Op.resize _ i.in_i) c.i_spec__scan
   change Correct p.Width.toNat (scan p.Mode _) _ _ at dut spec
   rw [input] at dut
   obtain ⟨he, hx⟩ := dut.unique spec
