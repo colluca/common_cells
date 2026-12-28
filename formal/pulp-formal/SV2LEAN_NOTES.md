@@ -1,9 +1,9 @@
 # sv2lean in pulp-formal: implementation notes
 
-Working notes for adding the `lean` backend to pulp-formal, following the implementation
+Working notes for adding the `sv2lean` backend to pulp-formal, following the implementation
 plan (`SV2LEAN_IMPLEMENTATION_PLAN.md`, revision 3), on pulp-formal's side: its baseline, the
 parts of the runner a symbolic backend touches, the legality the canonical specs must state,
-and, from M1, the shared parameterized models, the `lean` backend and its proof admission. The translator, sv2lean, lives in `formal/sv2lean/` and is documented in
+and, from M1, the shared parameterized harnesses, the `sv2lean` backend and its proof admission. The translator, sv2lean, lives in `formal/sv2lean/` and is documented in
 `formal/sv2lean/docs/`. Nothing here is a verification claim
 about an IP.
 
@@ -11,18 +11,18 @@ Baseline: `adb8def` on branch `sv2lean`, unchanged at the start of M0.
 
 ## M1 status (2026-12-21)
 
-M1 is **done on this machine**: `cc_binary_to_gray` is accepted, `VERIFIED_FOR_DECLARED_PARAMETER_DOMAIN`,
+M1 is **done on this machine**: `cc_binary_to_gray` is accepted, `VERIFIED`,
 for every value of `Width` of its declared type (`int unsigned`) that satisfies `legal_width`
 (§M1.5), also with the formal file list that bender generates (§M1.8). Two items remain:
-the legacy fixture suite with Yosys and Jasper (the model tops changed, §M1.1), which needs a
+the legacy fixture suite with Yosys and Jasper (the harness tops changed, §M1.1), which needs a
 machine with the tools, and a first run of the CI job. The Verilator differential tests run
 and pass (sv2lean §D).
 
 | M1 item (plan §13) | Status |
 |---|---|
-| Step 2: one parameterized top per model, concrete = same text with defaults set | Done (§M1.1); parity tests; slang elaborates all 567 concrete models of the 46 IPs (130 configurations) as before. Legacy suite with Yosys/Jasper: **pending** |
-| Step 3: `--backend lean`, free binding, one job, `prepare` and `prove` | Done (§M1.2, §M1.3) |
-| Step 3: propositions for `∃ p, P p`, interface, fragment, determinism, domain, conformance, composition | Done (§M1.3) |
+| Step 2: one parameterized top per harness, concrete = same text with defaults set | Done (§M1.1); parity tests; slang elaborates all 567 concrete harnesses of the 46 IPs (130 configurations) as before. Legacy suite with Yosys/Jasper: **pending** |
+| Step 3: `--backend sv2lean`, free binding, one job, `prepare` and `prove` | Done (§M1.2, §M1.3) |
+| Step 3: propositions for `∃ p, P p`, interface, fragment, determinism, domain, conformance | Done (§M1.3) |
 | Step 3: admission by audit, hash checks and a fresh build | Done (§M1.4), with the limits there |
 | Step 4: `cc_binary_to_gray` proven for all legal `Width`; concrete backends rerun | Proven (§M1.5); concrete rerun **pending** (no Yosys/Jasper) |
 | Step 5: wrong RTL bit rejected, spec unchanged | Done (§M1.6) |
@@ -38,7 +38,7 @@ Jasper, §1). The legality the Lean examples assume was approved and added to
 |---|---|
 | Baseline: existing tests, versions, results | Done (§1); the backend fixture tests need Yosys, which is absent |
 | Inspect `Backend`, `Job`, gate, roles, scope, report, binds, file list, reset sampling | Done (§2) |
-| Smallest common `Model` change for symbolic ports and parameter forwarding | Proposed (§2.6) |
+| Smallest common `Harness` change for symbolic ports and parameter forwarding | Proposed (§2.6) |
 | Inventory parameter checks, propose migration to canonical assumptions | Done (§3); `cc_binary_to_gray` applied, the others for review |
 | slang spike, dependencies, Lake project, dialect, Lean examples, audit, decision record | Done, in sv2lean (its M0 status) |
 
@@ -58,61 +58,61 @@ Result: **100 passed, 63 failed, 25 skipped**, in 4.7 s.
 
 - The 63 failures all raise `FileNotFoundError: [Errno 2] No such file or directory:
   'yosys'`: they are the end-to-end fixture tests (`test_care`, `test_composition`,
-  `test_domains`, `test_gate`, `test_manifest`, `test_properties`, `test_rtl_as_spec`), which
+  `test_domains`, `test_gate`, `test_manifest`, `test_predicate`, `test_rtl_as_spec`), which
   run the slang frontend in Yosys. They say nothing about pulp-formal's behaviour.
 - The 25 skipped tests are marked `jasper_only`.
 - The 100 that pass need no tool: `test_review` 27, `test_scope` 20, `test_manifest` 15,
   `test_status` 13, `test_report` 11, `test_bind` 6, `test_sequential` 3 (Jasper result
-  parsing), `test_cli` 2, `test_properties` 2, `test_rtl_as_spec` 1.
+  parsing), `test_cli` 2, `test_predicate` 2, `test_rtl_as_spec` 1.
 
 The legacy backend results therefore still need a machine with Yosys and yosys-slang (and
 Jasper for the sequential tests). They must be rerun there before any change to
-`models.py`, `gate.py` or the backends is merged.
+`harnesses.py`, `gate.py` or the backends is merged.
 
 ## 2. The existing implementation, as it bears on a symbolic backend
 
 ### 2.1 Where the concrete configuration is fixed
 
-A configuration becomes concrete before any model exists:
+A configuration becomes concrete before any harness exists:
 
 1. `gate.run_obligations` expands `scope.configurations(scope)` and builds one `Job` per
    configuration (`gate.py:133-149`).
-2. `gate.run_job` calls `frontend.submodules(job)`, which elaborates the DUT with slang in
+2. `gate.run_job` calls `frontend.submodules(job)`, which elaborates the spec with slang in
    Yosys at `job.cfg` (`read_slang -G Name=value`) to find its submodules, then
    `bind.bindings` and `frontend.elaborate`, which elaborate the DUT and the spec again,
    with the binds, into an AST and two netlists (`gate.py:57-99`, `frontend.py:62-127`).
 3. `frontend.Design` holds `Side.ports` as `{name: (direction, width)}` with an integer
    width read from the netlist, the state cells, and the properties as
    `Property(flavor, concurrent, procedure)` (`frontend.py:31-59`).
-4. `models._Builder` declares the ports of every top as `input logic [w-1:0] name`
-   (`models._module`) and instantiates the DUT and the spec with the configuration's values,
-   `#(.Width(3))` (`models._params`).
+4. `harnesses._Builder` declares the ports of every top as `input logic [w-1:0] name`
+   (`harnesses._module`) and instantiates the DUT and the spec with the configuration's values,
+   `#(.Width(3))` (`harnesses._params`).
 
-So a model is not parameterized today: its top module holds the integer widths and
+So a harness is not parameterized today: its top module holds the integer widths and
 parameter values of one configuration. `interface` compares integer widths, and `fragment`
 reads state cells from the concrete netlist.
 
-### 2.2 Models and roles
+### 2.2 Harnesses and roles
 
-`Model(name, top, roles, targets, proven, failed, cover, strip, independent)`. A role
+`Harness(name, top, roles, targets, proven, failed, cover, strip, independent)`. A role
 (`Role(action, flavor, instance)`) turns the assertions or assumptions inside an instance
 into the other kind or removes them, in order; `_targets` computes which properties remain
-assertions. A model proves that the remaining assumptions imply the remaining assertions,
+assertions. A harness proves that the remaining assumptions imply the remaining assertions,
 or, with `cover`, that the remaining assumptions are satisfiable. `independent` asks the
 backend to show that the assumptions of an instance read no signal with a prefix (a
-property spec's domain must not read DUT outputs). The obligation-to-model map is
-`models.OBLIGATIONS`; `gate.OBLIGATIONS` gives the obligations of each spec kind and
+predicate spec's domain must not read DUT outputs). The obligation-to-harness map is
+`harnesses.OBLIGATIONS`; `gate.OBLIGATIONS` gives the obligations of each spec kind and
 `gate.totality` derives `spec.totality` from `conformance`.
 
-The builder has no backend-specific branch. A free-parameter model can therefore keep
+The builder has no backend-specific branch. A free-parameter harness can therefore keep
 every formula and role table, if the top module can be written once with its parameters
 left open (§2.6).
 
 ### 2.3 Backend contract
 
-`Backend.prove(job, design, checks, proofs) -> {model name: result}`, with `versions(tools)`
+`Backend.prove(job, design, checks, proofs) -> {harness name: result}`, with `versions(tools)`
 and `fragments`. A result is `{status, detail, evidence}`. The proofs count only if every
-check is proven; Yosys stops after a failed check, Jasper runs all models in one session.
+check is proven; Yosys stops after a failed check, Jasper runs all harnesses in one session.
 `cli.prove_one` skips an IP whose fragment the backend does not support, writing no report.
 
 ### 2.4 Reset and sampling (the compatibility contract)
@@ -137,20 +137,20 @@ two-cycle-reset and initial-value tests above are good starting points.
 
 ### 2.5 Binds and file lists
 
-`bind.bindings` finds `X_spec.sv` in the file list for every submodule `X` of the DUT,
+`bind.bindings` finds `X_spec.sv` in the file list for every submodule `X` of the spec,
 reads the spec's ports and parameters from slang's AST (with no overrides), and writes
-`bind X X_spec #(.P(P), .T(type(port))) i_pf_spec (...)`. A property spec connects to every
+`bind X X_spec #(.P(P), .T(type(port))) i_pf_spec (...)`. A predicate spec connects to every
 port, an executable spec to its inputs only. `slang.flist_entries` parses a slang command
 file: `+incdir+`, `+define+`, nested `-F`, files; any other option is an error. Both
 backends also define `SYNTHESIS`; the `formal/Makefile` file list adds
 `ASSERTS_OVERRIDE_ON`, which re-enables the assertion macros under `SYNTHESIS` (§3.1).
 
-### 2.6 Proposed smallest common change: one parameterized top per model
+### 2.6 Proposed smallest common change: one parameterized top per harness
 
 *Implemented in M1 (§M1.1), with one difference: every top declares the DUT's parameter port
-list, also the models of the spec alone, as a spec's header may read what a top cannot.*
+list, also the harnesses of the spec alone, as a spec's header may read what a top cannot.*
 
-Write each model's top module once, with the DUT's own parameter declarations, and bind
+Write each harness's top module once, with the DUT's own parameter declarations, and bind
 the parameters either way:
 
 ```systemverilog
@@ -168,7 +168,7 @@ endmodule
 ```
 
 - **Concrete binding** (Yosys, Jasper): the same text with each parameter's default set to
-  the configuration's value. This deterministic specialization of the shared model needs
+  the configuration's value. This deterministic specialization of the shared harness needs
   no backend change (no `-G` on the top, no Jasper `-parameter`), and elaborates to the
   same widths as today's `logic [w-1:0]` declarations.
 - **Free binding** (Lean): sv2lean ignores the defaults and quantifies over every public
@@ -180,7 +180,7 @@ The changes:
   default text)` with localparams included, and each port's declared type text, from
   slang's source-level syntax (sv2lean §1). Concrete integer widths are still read for the
   concrete `interface` check.
-- `models._module` declares the parameter list and uses declared port types; `_params(cfg)`
+- `harnesses._module` declares the parameter list and uses declared port types; `_params(cfg)`
   becomes forwarding by name, `.P(P)` (type parameters too: slang forwards those by name in
   an ordinary instantiation, unlike in a `bind`). Wires (`dut_`, `spec_`, `a_`, `b_`) take
   the declared type of their port. Care masks take the spec's declared mask type.
@@ -269,8 +269,8 @@ and 64.
 ### 3.3 `cc_fifo` (M3)
 
 - RTL check: `ASSERT_INIT(depth_0, Depth > 0, ...)` (`src/cc_fifo.sv:129`), active in the
-  formal flow through `ASSERTS_OVERRIDE_ON`. Today composition proves it, as an assertion,
-  for the grid's `Depth` values.
+  formal flow through `ASSERTS_OVERRIDE_ON`. No obligation proves it: conformance drops the
+  properties of the DUT.
 - Contradiction: the RTL comments that "depth can be arbitrary from 0 to 2**32" and has a
   `Depth == 0` pass-through branch (`gen_pass_through`), yet asserts `Depth > 0`. The spec
   does not model a pass-through (at `Depth=0` its `full_o` is set on an empty queue).
@@ -315,13 +315,13 @@ depends on another), `cc_lzc` an enum parameter `lzc_mode_e Mode`, and
 
 ## M1. Implementation
 
-### M1.1 The shared parameterized models
+### M1.1 The shared parameterized harnesses
 
 `source.py` reads the declarations of modules from slang's source-level syntax (pyslang
 12.2.0, now a dependency of pulp-formal): the parameter port list as written (each item's
 kind, type, name and default), the ANSI ports with their declared types, the modules
 instantiated, and the property statements. `frontend.elaborate` adds them to the `Design`
-(`decls`). `models.py` writes each top once:
+(`decls`). `harnesses.py` writes each top once:
 
 ```systemverilog
 // Generated by pulp-formal. The DUT and its spec.
@@ -346,38 +346,38 @@ endmodule
   port of the same name, and a care mask that of the output it masks. The spec's own header
   cannot always be repeated: `cc_ecc_encode_spec`'s localparam calls `parity_width`, a
   function of the spec's body.
-- Formulas, roles and targets are untouched: the free and concrete models come from the same
+- Formulas, roles and targets are untouched: the free and concrete harnesses come from the same
   `_Builder` methods.
 
 Changes of behavior of the legacy flow, all on cases no current IP has:
 
-1. A parameter the scope sets but the DUT does not declare is a `ModelError` when the model
+1. A parameter the scope sets but the DUT does not declare is a `HarnessError` when the harness
    is built (it was a slang error at elaboration).
 2. A spec parameter not set by the scope now takes the DUT's default, as the top forwards it,
    instead of the spec's own. No IP's DUT and spec defaults differ (checked).
 3. A spec port that the DUT does not have, or whose elaborated width differs from the DUT
-   port's, gives no model (`ModelError`); `interface` fails on it, and the spec checks are
+   port's, gives no harness (`HarnessError`); `interface` fails on it, and the spec checks are
    then not run, like the proofs. The spec checks used to run on the spec's own ports, even
    when `interface` failed.
 4. The declared ports of the DUT and the spec must be those elaborated (names and
-   directions), or the models are refused.
+   directions), or the harnesses are refused.
 
 Validation without Yosys or Jasper:
 
-- `tests/test_models_free.py`: for the fixtures `lzc`, `counter`, `fifo` and
+- `tests/test_harnesses_free.py`: for the fixtures `lzc`, `counter`, `fifo` and
   `cc_binary_to_gray`, at the first and last configuration, the concrete and free tops differ
   only in the defaults of the public parameters, with the same roles and targets; the
   concrete tops of `cc_binary_to_gray` elaborate with slang at widths 1, 7 and 64 with the
   configuration's values in the instances and the port widths of the DUT.
-- An elaboration check outside the test suite (the old `models.py` from `HEAD` beside the
+- An elaboration check outside the test suite (the old `harnesses.py` from `HEAD` beside the
   new one; slang on the formal file list): for each of the 46 IPs and up to three
-  configurations of its scope (130), every model (567) elaborates to the same top ports and
+  configurations of its scope (130), every harness (567) elaborates to the same top ports and
   widths, the same parameter values in every instance (type parameters compared as canonical
   types), the same instance port widths and no slang error, with the same roles, targets and
   cover/strip/independent settings. The first run found the `cc_ecc_*` problem above.
 
 What this does not show is how Yosys names the modules of a parameterized top
-(`<module>$pf_<model>.<path>`, which the Yosys backend selects on), or how Jasper's `elaborate
+(`<module>$pf_<harness>.<path>`, which the Yosys backend selects on), or how Jasper's `elaborate
 -top` treats its defaults: hence the legacy suite before merging.
 
 ### M1.2 The free binding in the gate
@@ -387,8 +387,8 @@ builds one job, `free`, before any grid expansion, and `run_job` takes the desig
 declarations (`frontend.declare`), with no elaboration: a port's "width" is its declared type
 with the localparams it reads expanded, and the properties are every property statement in the
 syntax of the DUT and of the modules it instantiates, in every generate branch. Then the gate
-as before: the obligations of the spec kind, blocking, derived totality, and composition
-discharged structurally when that inventory is empty. Specific to the free path:
+as before: the obligations of the spec kind, blocking and derived totality. Specific to the free
+path:
 
 - `interface` (`frontend.free_interface`): same public parameters (names, kinds, types) in DUT
   and spec, and the ports the spec kind requires, of the same declared types once expanded.
@@ -397,37 +397,37 @@ discharged structurally when that inventory is empty. Specific to the free path:
   port or a different direction is FAILED.
 - `fragment`: decided by the backend (`Backend.fragment`): sv2lean translates the DUT and the
   spec within its subset, without state for a combinational scope.
-- The specs of submodules of the DUT cannot be bound yet: UNSUPPORTED.
+- The specs of submodules of the spec cannot be bound yet: UNSUPPORTED.
 - The report goes to `<builddir>/<ip>/report.json`, as for every backend (the last run
   wins); it has `schema_version: 2`, `coverage` (the free parameters and their SV types, the legality
   with its source, the sources and their hashes, the semantics' hash and toolchain, and the
   hashes of the admitted proof module and propositions), and the claim
-  `VERIFIED_FOR_DECLARED_PARAMETER_DOMAIN` (or `RTL_AS_SPEC_FOR_DECLARED_PARAMETER_DOMAIN`),
+  `VERIFIED` (or `RTL_AS_SPEC`),
   earned only with every obligation proven; anything else is `UNVERIFIED`, never partial.
   `domain.scope_grid_unused` records the grid it ignored.
 
-### M1.3 The `lean` backend
+### M1.3 The `sv2lean` backend
 
 `lean_backend.py`, combinational scopes only. `prepare` and `prove` both:
 
-1. write each model's top, with its roles as an objective (`prove`, or `cover` for `domain`,
+1. write each harness's top, with its roles as an objective (`prove`, or `cover` for `domain`,
    which also has a `witness` objective);
-   a model that requires an independence check (a property spec's domain) is UNSUPPORTED;
+   a harness that requires an independence check (a predicate spec's domain) is UNSUPPORTED;
 2. run sv2lean on the file list, the binds and the tops (`-D SYNTHESIS`, as the backends);
 3. write a fresh Lake workspace (`<builddir>/<ip>/free/lean`): the generated modules, the
    toolchain of sv2lean's Lean package, which it requires by path with ASIClib (no network),
-   and `Propositions.lean`, which names each objective: `Propositions.<model> :=
-   Gen.pf_<model>.<kind>_objective`, and `Propositions.legal_nonempty :=
+   and `Propositions.lean`, which names each objective: `Propositions.<harness> :=
+   Gen.pf_<harness>.<kind>_objective`, and `Propositions.legal_nonempty :=
    Gen.pf_domain.witness_objective`;
 4. build the propositions (a failure is a translator error: ERROR).
 
 `prepare` then writes `Proofs.scaffold.lean` (each theorem by `sorry`) and reports every
-model MISSING; `pulp-formal prepare` says whether the propositions were built and writes its
-report to `<builddir>/<ip>/prepare_report.json`, next to the `report.json` of `prove` (the README's "Writing Lean proofs" says how to write the proofs). `prove` admits `<scope dir>/lean_proofs/Proofs.lean` (or `--lean-proofs DIR`): the
-obligation of a model is PROVEN when all of its theorems are (`spec.domain` needs `domain` and
+harness MISSING; `pulp-formal prepare` says whether the propositions were built and writes its
+report to `<builddir>/<ip>/prepare_report.json`, next to the `report.json` of `prove`. `prove` admits `<scope dir>/lean_proofs/Proofs.lean` (or `--lean-proofs DIR`): the
+obligation of a harness is PROVEN when all of its theorems are (`spec.domain` needs `domain` and
 `legal_nonempty`).
 
-For `cc_binary_to_gray` the propositions are, with `S p` the spec's `legal_width` on the model's
+For `cc_binary_to_gray` the propositions are, with `S p` the spec's `legal_width` on the harness's
 parameters:
 
 | Obligation | Proposition |
@@ -436,7 +436,6 @@ parameters:
 | `spec.determinism` | `∀ p, S_a p ∧ S_b p → wf p ∧ ∀ i c, a_z_o = b_z_o` (choices `i_a__z_o`, `i_b__z_o` independent) |
 | `spec.domain` | `∀ p, S p → wf p ∧ ∃ i c, cover`, and `legal_nonempty`: `∃ p, S p ∧ wf p ∧ ∃ i c, cover` |
 | `conformance` | `∀ p, S p → wf p ∧ ∀ i c, dut_z_o = spec_z_o` |
-| `composition` | structural: no property inside the DUT |
 
 ### M1.4 Admission
 
@@ -465,13 +464,13 @@ rights; the static checks are defence in depth), and independent replay (SafeVer
 
 ```sh
 pulp-formal prepare cc_binary_to_gray --scope formal/specs/cc_binary_to_gray/scope.yaml --flist <flist>
-pulp-formal prove cc_binary_to_gray --backend lean --scope formal/specs/cc_binary_to_gray/scope.yaml \
+pulp-formal prove cc_binary_to_gray --backend sv2lean --scope formal/specs/cc_binary_to_gray/scope.yaml \
     --flist <flist>            # or: make -C formal cc_binary_to_gray.lean_prove
 ```
 
 Result (this machine, a file list of `src/*.sv` and the formal specs equivalent to the formal
-target's, as bender is absent): **`VERIFIED_FOR_DECLARED_PARAMETER_DOMAIN`, 8 of 8 PROVEN**
-(scope, interface, fragment, the three spec checks, conformance, composition), in 2.7 s wall
+target's, as bender is absent): **`VERIFIED`, 7 of 7 PROVEN**
+(scope, interface, fragment, the three spec checks, conformance), in 2.7 s wall
 clock (prepare 2.0 s). Theorem axioms: `propext`, `Quot.sound`, and `Classical.choice` for
 `determinism` and `conformance`.
 
@@ -487,7 +486,7 @@ is used for the widths, the loop count, and the in-range reads.
 pulp-formal: `pytest` gives **128 passed, 63 failed, 25 skipped** (the 63 failures are the
 legacy fixture tests, all `FileNotFoundError: 'yosys'`, as at the baseline); 28 tests are new:
 
-- `test_models_free.py` (8): parity of the concrete and free tops, slang elaboration of the
+- `test_harnesses_free.py` (8): parity of the concrete and free tops, slang elaboration of the
   concrete tops, the free interface (proven, text mismatch UNSUPPORTED, missing port FAILED),
   bound child specs refused.
 - `test_lean_admission.py` (14): a good proof accepted; `sorry`, an extra hypothesis, another
@@ -506,7 +505,7 @@ cc_binary_to_gray`), `sv2lean_lean`, `sv2lean_test`; opt-in, not part of `all`.
 
 ### M1.7 Not done in M1
 
-- The legacy suite with Yosys and Jasper on the new model tops, and a rerun of
+- The legacy suite with Yosys and Jasper on the new harness tops, and a rerun of
   `make cc_binary_to_gray.prove` (the spec changed in M0, the tops in M1).
 - `pulp-formal status` does not read the `lean` reports yet.
 - Width equality under the legality, for port types that differ as text (`interface`).
@@ -532,7 +531,7 @@ This found a regression, now fixed: pinning `pyslang==12.2.0` in pulp-formal (§
 legacy environment uninstallable with Python below 3.11, which pyslang 12 needs, while
 pulp-formal declares 3.8. pulp-formal now requires `pyslang>=11,<13` (11.0 is the last for
 older Pythons): on the formal file list both versions read all 268 modules and 5 packages
-identically (parameters, ports and types, instances, properties), so the model tops are
+identically (parameters, ports and types, instances, properties), so the harness tops are
 byte-identical. sv2lean keeps its pin and declares Python 3.11; the Lean targets of
 `formal/Makefile` use their own environment (`build/lean-venv`, made with `LEAN_PYTHON`, the
 first of python3.13, 3.12, 3.11 on the path, or python3), so the legacy one is untouched.
@@ -540,8 +539,8 @@ first of python3.13, 3.12, 3.11 on the path, or python3), so the legacy one is u
 ## 4. Next: M2
 
 1. Run the legacy suite and `make cc_binary_to_gray.prove` on a machine with Yosys,
-   yosys-slang and Jasper (§M1.7); then merge the model changes. Run the CI job.
-2. Sequential scopes in the `lean` backend: trace and reset semantics on ASIClib machines,
+   yosys-slang and Jasper (§M1.7); then merge the harness changes. Run the CI job.
+2. Sequential scopes in the `sv2lean` backend: trace and reset semantics on ASIClib machines,
    after the reset question below (sv2lean §7).
 3. Lean reports in `pulp-formal status`.
 
@@ -551,10 +550,10 @@ first of python3.13, 3.12, 3.11 on the path, or python3), so the legacy one is u
    model it), or is `Depth > 0` the contract (then the comment is wrong)?
 2. Asynchronous reset (sv2lean §5.3): is the projection the semantics pulp-formal wants? It
    must be checked against Jasper on the counter fixture before M2 claims parity.
-3. Where should the backend fixture tests run, now that `models.py` has changed (§M1.1,
+3. Where should the backend fixture tests run, now that `harnesses.py` has changed (§M1.1,
    §M1.7)? They need Yosys with yosys-slang, and Jasper for the sequential ones.
 4. The four changes of legacy behavior in §M1.1 (all on cases no current IP has): acceptable,
-   in particular that every model, also of the spec alone, declares the DUT's parameters and
+   in particular that every harness, also of the spec alone, declares the DUT's parameters and
    port types?
 5. Admission (§M1.4) is not isolated from the machine and does not replay declarations
    independently: enough for trusted authors (Claude, the team), or is SafeVerify or a

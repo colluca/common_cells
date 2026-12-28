@@ -84,8 +84,6 @@ nav:
   - Specifications: specs.md
   - Scopes: scopes.md
   - Obligations and report: obligations.md
-  - Status of all IPs: status.md
-  - Reviewing changes to specs: review.md
   - Architecture: architecture.md
   - Tests: tests.md
   - Documentation: documentation.md
