@@ -4,10 +4,10 @@
 """The design of a configuration, as the slang frontend reads it for every backend, and the
 obligations decided on it alone: `interface` and `fragment`.
 
-slang's AST gives the modules instantiated inside the DUT, the ports and parameters of their
-specs, the properties of the DUT and of the spec, and the packages of the sources. A netlist
-that slang builds without the properties gives the widths of the ports and the state. The DUT
-and the spec are read with the bind statements of the specs of the DUT's submodules."""
+slang's AST gives the modules instantiated inside the spec, the ports and parameters of their
+specs, and the properties of the DUT and of the spec. A netlist that slang builds without the
+properties gives the widths of the ports and the state. The DUT and the spec are read with the
+bind statements of the specs of the spec's submodules."""
 
 import dataclasses
 import json
@@ -43,9 +43,8 @@ class Side:
 @dataclasses.dataclass
 class Design:
     """The designs of a configuration."""
-    dut: Side       # with the specs of its submodules bound
-    spec: Side      # with the same bind statements
-    packages: list  # names of the packages of the sources
+    dut: Side       # with the bind statements of the spec
+    spec: Side      # with the specs of its submodules bound
     binds: str      # path of the bind statements
     evidence: str   # log of the elaboration
     decls: dict = dataclasses.field(default_factory=dict)  # {module: source.Module} of the
@@ -58,9 +57,9 @@ class Design:
 
 
 def submodules(job):
-    """The modules instantiated inside the DUT of `job`, at any depth, in its configuration:
+    """The modules instantiated inside the spec of `job`, at any depth, in its configuration:
     sorted, each once."""
-    [top] = read(job, [job.scope['dut']], job.cfg).instances
+    [top] = read(job, [job.scope['spec']], job.cfg).instances
     return sorted({inst.definition for inst in top.descendants()})
 
 
@@ -89,6 +88,13 @@ def elaborate(job, binds):
     """The Design of `job`: the DUT and the spec, read with the bind statements `binds` (a
     path)."""
     dut, spec = job.scope['dut'], job.scope['spec']
+    modules, _ = _sources(job)
+    decls = declarations(job.scope, modules)
+    # slang ignores the value of a parameter that the DUT does not have.
+    unknown = sorted(set(job.cfg) - set(decls[dut].public_params()))
+    if unknown:
+        raise ElaborationError('the scope sets {}, which {} does not declare as parameters'.format(
+            unknown, dut))
     dut_ast = read(job, [dut], job.cfg, [binds])
     spec_ast = read(job, [spec], job.cfg, [binds])
     wd = job.workdir / 'frontend'
@@ -120,9 +126,8 @@ def elaborate(job, binds):
                  for i in [inst] + list(inst.descendants()) for p in i.properties]
         return Side(nets[top].ports, nets[top].state, props)
 
-    return Design(side(dut, dut_ast), side(spec, spec_ast),
-                  sorted(set(dut_ast.packages) | set(spec_ast.packages)), str(binds),
-                  str(wd / 'netlists.log'), declarations(job))
+    return Design(side(dut, dut_ast), side(spec, spec_ast), str(binds),
+                  str(wd / 'netlists.log'), decls)
 
 
 def read_sources(flist):
@@ -138,12 +143,11 @@ def _sources(job):
     return job.sources() if job.sources else read_sources(job.scope['flist'])
 
 
-def declarations(job, modules=None):
-    """{module: source.Module} of the DUT and the spec of `job`, as declared in its sources."""
-    if modules is None:
-        modules, _ = _sources(job)
+def declarations(scope, modules):
+    """{module: source.Module} of the DUT and the spec of `scope`, among the `modules` declared in
+    its sources."""
     out = {}
-    for name in (job.scope['dut'], job.scope['spec']):
+    for name in (scope['dut'], scope['spec']):
         if name not in modules:
             raise ElaborationError('module {} is not declared in the sources'.format(name))
         if modules[name].error:
@@ -165,11 +169,11 @@ def _inside(modules, name, seen):
 
 
 def declared_submodules(job):
-    """The modules instantiated inside the DUT of `job`, at any depth, in every generate
+    """The modules instantiated inside the spec of `job`, at any depth, in every generate
     branch, as declared in its sources: the counterpart of `submodules` for free
     parameters."""
     modules, _ = _sources(job)
-    return sorted(_inside(modules, job.scope['dut'], set()))
+    return sorted(_inside(modules, job.scope['spec'], set()))
 
 
 def declare(job, binds):
@@ -178,8 +182,8 @@ def declare(job, binds):
     port is its declared type, with the localparams it reads expanded; the properties are
     every property statement in the syntax of the DUT and of the modules it instantiates, in
     every generate branch."""
-    modules, packages = _sources(job)
-    decls = declarations(job, modules)
+    modules, _ = _sources(job)
+    decls = declarations(job.scope, modules)
 
     def side(name):
         m = modules[name]
@@ -194,8 +198,8 @@ def declare(job, binds):
     evidence = wd / 'declarations.json'
     evidence.write_text(json.dumps({n: dataclasses.asdict(m) for n, m in decls.items()},
                                    indent=1, sort_keys=True) + '\n')
-    return Design(side(job.scope['dut']), side(job.scope['spec']), packages, str(binds),
-                  str(evidence), decls)
+    return Design(side(job.scope['dut']), side(job.scope['spec']), str(binds), str(evidence),
+                  decls)
 
 
 _NAME = re.compile(r'(?<![A-Za-z0-9_$:.])([A-Za-z_][A-Za-z0-9_$]*)(?![A-Za-z0-9_$]|\s*::)')
@@ -217,13 +221,6 @@ def expand(module, text, depth=0):
             return expand(module, p.default, depth + 1)
         return '({})'.format(expand(module, p.default, depth + 1))
     return ' '.join(_NAME.sub(sub, text).split())
-
-
-def inner_properties(job, design):
-    """The properties that composition proves: all those inside the DUT, with its bound
-    specs, but the assumptions of an RTL-as-spec DUT, which are its domain."""
-    rtl = job.scope['spec_kind'] == 'rtl'
-    return [p for p in design.dut.properties if not (rtl and p.flavor == 'assume')]
 
 
 # The obligations decided on the design ---------------------------------------------------
@@ -294,7 +291,7 @@ def interface(design, kind):
     particular kind of spec requires for this DUT (see `expected_spec_ports`), and care masks
     of its outputs (see `care_ports`)."""
     dut, spec, ev = design.dut, design.spec, design.evidence
-    if kind == 'properties' and not any(d == 'output' for d, _ in dut.ports.values()):
+    if kind == 'predicate' and not any(d == 'output' for d, _ in dut.ports.values()):
         return {'status': FAILED, 'evidence': ev, 'detail': 'the DUT has no outputs'}
     expected = expected_spec_ports(dut.ports, kind)
     allowed = care_ports(dut.ports)

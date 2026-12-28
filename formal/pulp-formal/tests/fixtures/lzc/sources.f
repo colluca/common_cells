@@ -3,4 +3,4 @@
 rtl/fixture_pkg.sv
 rtl/fixture_lzc.sv
 spec/fixture_lzc_spec.sv
-spec/fixture_lzc_props.sv
+spec/fixture_lzc_predicate.sv

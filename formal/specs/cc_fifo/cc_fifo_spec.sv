@@ -12,13 +12,13 @@
 ///
 /// A first-in first-out queue of up to `Depth` entries:
 /// - `rst_ni` low (asynchronous), `clr_i` or `flush_i`: the queue is emptied. The two
-///   differ only in data that is not cared.
+///   differ only in masked data.
 /// - Otherwise `push_i` appends `data_i` to the queue, and `pop_i` removes its head.
 /// - `usage_o` is the number of entries, and `full_o` is set if there are `Depth`.
 /// - `data_o` is the head of the queue, and `empty_o` is set if there is none. With
 ///   `FallThrough`, a push to an empty queue is the head already: it is on `data_o` in the
 ///   same cycle, and a pop in that cycle removes it.
-/// - `data_o` is cared only if `empty_o` is not set.
+/// - `data_o` is unmasked only if `empty_o` is not set.
 ///
 /// Domain: no push when full, and no pop when `empty_o` is set.
 module cc_fifo_spec #(

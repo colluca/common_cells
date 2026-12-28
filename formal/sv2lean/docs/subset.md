@@ -25,4 +25,4 @@ properties inside a procedure, unpacked dimensions, non-ANSI ports, multiple dri
 signal, combinational loops and undriven signals.
 
 A concurrent property of a module is listed in the manifest (`untranslated_properties`) but not
-translated. An objective whose model holds one, in its top or in any instance, is refused.
+translated. An objective whose harness holds one, in its top or in any instance, is refused.

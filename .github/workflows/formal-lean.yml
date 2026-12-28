@@ -2,11 +2,11 @@
 # Licensed under the Apache License, Version 2.0, see LICENSE for details.
 # SPDX-License-Identifier: Apache-2.0
 
-# Lean proofs with free parameters (pulp-formal's lean backend and sv2lean): rechecks the
+# Lean proofs with free parameters (pulp-formal's sv2lean backend): rechecks the
 # checked-in proofs noninteractively on the pinned Lean toolchain, and runs the tests of
-# sv2lean (with Verilator for its differential tests) and of the lean backend. No AI calls, no
-# Yosys or Jasper. uv installs sv2lean and pulp-formal from their lockfiles, with Python 3.12
-# (SV2LEAN_PYTHON and PULP_FORMAL_PYTHON in their Make fragments).
+# sv2lean (with Verilator for its differential tests) and of the sv2lean backend, and builds the
+# docs of both. No AI calls, no Yosys or Jasper. uv installs sv2lean and pulp-formal from their
+# lockfiles, with Python 3.12 (SV2LEAN_PYTHON and PULP_FORMAL_PYTHON in their Make fragments).
 
 name: formal-lean
 
@@ -70,17 +70,22 @@ jobs:
           start=$(date +%s)
           make -C formal sv2lean_test
           echo "- Tests of sv2lean (sv2lean_test): $(( $(date +%s) - start )) s" >> "$GITHUB_STEP_SUMMARY"
-      - name: Test the lean backend of pulp-formal (pulp_formal_test BACKEND=lean)
+      - name: Test the sv2lean backend of pulp-formal (pulp_formal_test BACKEND=sv2lean)
         run: |
           start=$(date +%s)
-          make -C formal pulp_formal_test BACKEND=lean
-          echo "- Tests of the lean backend (pulp_formal_test BACKEND=lean): $(( $(date +%s) - start )) s" >> "$GITHUB_STEP_SUMMARY"
+          make -C formal pulp_formal_test BACKEND=sv2lean
+          echo "- Tests of the sv2lean backend (pulp_formal_test BACKEND=sv2lean): $(( $(date +%s) - start )) s" >> "$GITHUB_STEP_SUMMARY"
       # Strict: a broken link or reference in the docstrings fails the step.
       - name: Build the docs of sv2lean (sv2lean_docs)
         run: |
           start=$(date +%s)
           make -C formal sv2lean_docs
           echo "- Docs of sv2lean (sv2lean_docs): $(( $(date +%s) - start )) s" >> "$GITHUB_STEP_SUMMARY"
+      - name: Build the docs of pulp-formal (pulp_formal_docs)
+        run: |
+          start=$(date +%s)
+          make -C formal pulp_formal_docs
+          echo "- Docs of pulp-formal (pulp_formal_docs): $(( $(date +%s) - start )) s" >> "$GITHUB_STEP_SUMMARY"
       - name: Prove with Lean (lean_prove)
         run: |
           start=$(date +%s)

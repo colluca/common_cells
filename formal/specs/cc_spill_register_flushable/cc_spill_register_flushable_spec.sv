@@ -17,7 +17,7 @@
 /// pushes `data_i`, and one on the output (`valid_o` and `ready_i`) pops the head.
 /// `ready_o` is set if the queue is not full, and `valid_o` if it is not empty.
 ///
-/// `data_o` is cared only if `valid_o` is set.
+/// `data_o` is unmasked only if `valid_o` is set.
 ///
 /// Domain: no flush together with a valid input, unless `Bypass` is set.
 module cc_spill_register_flushable_spec #(

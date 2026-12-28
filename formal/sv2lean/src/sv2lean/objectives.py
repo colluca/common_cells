@@ -3,11 +3,11 @@
 # SPDX-License-Identifier: SHL-0.51
 """Read the objectives of a translation and state their propositions in Lean.
 
-An objective names a top module (the model), a kind (`prove`, `cover` or `witness`) and a list
+An objective names a top module (the harness), a kind (`prove`, `cover` or `witness`) and a list
 of roles, as described in [The objectives file](../verification.md#the-objectives-file).
 [`read`][sv2lean.objectives.read] reads the objectives from that file, and
 [`lower`][sv2lean.objectives.lower] states the proposition of an objective about its top
-module. sv2lean knows nothing about what a model checks, only how to turn its properties into
+module. sv2lean knows nothing about what a harness checks, only how to turn its properties into
 a proposition.
 """
 
@@ -49,7 +49,7 @@ def read(path):
     for spec in specs:
         if spec.get('independent'):
             raise unsupported(None, 'objective {}: the independence of assumptions from '
-                              'signals (a property spec\'s domain) is not translated'.format(
+                              'signals (a predicate spec\'s domain) is not translated'.format(
                                   spec['top']))
         if (spec['top'], spec['kind']) in seen:
             raise TranslationError(None, 'objective {}: two {} objectives on the same top'.format(
@@ -144,7 +144,7 @@ def lower(top, spec, modules):
     itself that are evaluated in a step.
     """
     if top.sequential:
-        raise unsupported(None, 'objective of the sequential model {}'.format(top.name))
+        raise unsupported(None, 'objective of the sequential harness {}'.format(top.name))
     found = _concurrent(top, modules)
     if found:
         owner, prop = found
@@ -196,7 +196,7 @@ def lower(top, spec, modules):
             return ['{}: none.'.format(title)]
         return ['{}:'.format(title)] + ['- `{}` ({}): `{}`'.format(
             '.'.join(p.path + (p.label,)), p.loc, p.text) for p in ps]
-    doc = ['The {} objective of the model `{}`, from its roles:'.format(spec['kind'],
+    doc = ['The {} objective of the harness `{}`, from its roles:'.format(spec['kind'],
                                                                          top.name)]
     doc += ['- {} {} in `{}`'.format(r['action'], r['flavor'], r['instance'] or '(all)')
             for r in spec.get('roles', [])] or ['- (no roles)']

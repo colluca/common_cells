@@ -1,0 +1,90 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 362" font-family="Roboto, Helvetica, Arial, sans-serif" font-size="14" role="img" aria-label="An IP's RTL, spec and scope go into pulp-formal, which builds the harnesses, has third-party formal tools prove them, and gives a report of what is proven">
+  <!-- The links are relative to this file, in assets/ of the site, and open in the page that
+       embeds it (target="_top"). They work when the page embeds the file with <object>, not
+       with <img>. -->
+  <!-- Linked text is underlined, and coloured like the links of the site. -->
+  <style>
+    a text { fill: #4051b5; text-decoration: underline; }
+    a:hover text { fill: #526cfe; }
+  </style>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#555"/>
+    </marker>
+  </defs>
+
+  <!-- Inputs: the files of an IP, each with its text to the right -->
+  <g>
+    <path d="M14,23 h32 l12,12 v38 h-44 z" fill="#fff" stroke="#888" stroke-width="1.5" stroke-linejoin="round"/>
+    <path d="M46,23 v12 h12" fill="none" stroke="#888" stroke-width="1.5" stroke-linejoin="round"/>
+    <text x="36" y="60" text-anchor="middle" fill="#555" font-family="Roboto Mono, Menlo, monospace" font-size="11" font-weight="bold">.sv</text>
+    <text fill="#222" x="70" y="44" font-weight="bold">RTL</text>
+    <text x="70" y="62" fill="#555" font-size="12">the SystemVerilog IP</text>
+    <path d="M14,100 h32 l12,12 v38 h-44 z" fill="#fff" stroke="#888" stroke-width="1.5" stroke-linejoin="round"/>
+    <path d="M46,100 v12 h12" fill="none" stroke="#888" stroke-width="1.5" stroke-linejoin="round"/>
+    <text x="36" y="137" text-anchor="middle" fill="#555" font-family="Roboto Mono, Menlo, monospace" font-size="11" font-weight="bold">.sv</text>
+    <a href="../specs/" target="_top"><text x="70" y="121" font-weight="bold">Spec</text></a>
+    <text x="70" y="139" fill="#555" font-size="12">what the IP should do</text>
+    <path d="M14,177 h32 l12,12 v38 h-44 z" fill="#fff" stroke="#888" stroke-width="1.5" stroke-linejoin="round"/>
+    <path d="M46,177 v12 h12" fill="none" stroke="#888" stroke-width="1.5" stroke-linejoin="round"/>
+    <text x="36" y="214" text-anchor="middle" fill="#555" font-family="Roboto Mono, Menlo, monospace" font-size="11" font-weight="bold">.yaml</text>
+    <a href="../scopes/#scope" target="_top"><text x="70" y="191" font-weight="bold">Scope</text></a>
+    <text x="70" y="209" fill="#555" font-size="12">which configurations</text>
+    <text x="70" y="223" fill="#555" font-size="12">to check</text>
+  </g>
+
+  <!-- Arrows in, each from the end of its text. The outer two end along the curve, so that
+       their heads point along it. -->
+  <g stroke="#555" stroke-width="1.5" fill="none" marker-end="url(#arrow)">
+    <path d="M190,48 C240,48 260,93 287,105"/>
+    <path d="M195,125 H287"/>
+    <path d="M190,202 C240,202 260,157 287,145"/>
+  </g>
+
+  <!-- pulp-formal -->
+  <rect x="289" y="63" width="182" height="124" rx="8" fill="#3f51b5"/>
+  <g fill="#fff" text-anchor="middle">
+    <text x="380" y="97" font-weight="bold" font-size="16">pulp-formal</text>
+    <text x="380" y="125" font-size="12">defines the obligations,</text>
+    <text x="380" y="144" font-size="12">builds the harnesses,</text>
+    <text x="380" y="163" font-size="12">reports what is proven</text>
+  </g>
+
+  <!-- To and from the backends, with the harnesses and the results, as files, next to the arrows -->
+  <g stroke="#555" stroke-width="1.5" fill="none" marker-end="url(#arrow)">
+    <path d="M345,187 V273"/>
+    <path d="M415,273 V189"/>
+  </g>
+  <g>
+    <path d="M297,211 h24 l10,10 v30 h-34 z" fill="#fff" stroke="#888" stroke-width="1.5" stroke-linejoin="round"/>
+    <path d="M321,211 v10 h10" fill="none" stroke="#888" stroke-width="1.5" stroke-linejoin="round"/>
+    <text x="314" y="240" text-anchor="middle" fill="#555" font-family="Roboto Mono, Menlo, monospace" font-size="10" font-weight="bold">.sv</text>
+    <path d="M429,211 h24 l10,10 v30 h-34 z" fill="#fff" stroke="#888" stroke-width="1.5" stroke-linejoin="round"/>
+    <path d="M453,211 v10 h10" fill="none" stroke="#888" stroke-width="1.5" stroke-linejoin="round"/>
+    <text x="446" y="240" text-anchor="middle" fill="#555" font-family="Roboto Mono, Menlo, monospace" font-size="10" font-weight="bold">.log</text>
+  </g>
+  <g fill="#555" font-size="12">
+    <a href="../obligations/#harnesses" target="_top"><text x="289" y="235" text-anchor="end">Harnesses</text></a>
+    <text x="471" y="235">Results</text>
+  </g>
+
+  <!-- Backends: third-party formal tools -->
+  <rect x="289" y="275" width="182" height="70" rx="6" fill="#eceff1" stroke="#888" stroke-width="1.5" stroke-dasharray="5 4"/>
+  <g text-anchor="middle">
+    <a href="../backends/" target="_top"><text x="380" y="304" font-weight="bold">Backends</text></a>
+    <text x="380" y="326" fill="#555" font-size="12">Yosys, Jasper or sv2lean</text>
+  </g>
+
+  <!-- Arrow out -->
+  <path d="M471,125 L548,125" stroke="#555" stroke-width="1.5" fill="none" marker-end="url(#arrow)"/>
+
+  <!-- Report: a file, with its text to the right -->
+  <g>
+    <path d="M556,100 h32 l12,12 v38 h-44 z" fill="#fff" stroke="#888" stroke-width="1.5" stroke-linejoin="round"/>
+    <path d="M588,100 v12 h12" fill="none" stroke="#888" stroke-width="1.5" stroke-linejoin="round"/>
+    <text x="578" y="137" text-anchor="middle" fill="#555" font-family="Roboto Mono, Menlo, monospace" font-size="11" font-weight="bold">.json</text>
+    <a href="../obligations/#report" target="_top"><text x="612" y="114" font-weight="bold">Report</text></a>
+    <text x="612" y="132" fill="#555" font-size="12">the result of each check</text>
+    <text x="612" y="146" fill="#555" font-size="12">and what is proven</text>
+  </g>
+</svg>

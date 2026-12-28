@@ -9,8 +9,8 @@ import SVCore.Lemmas
 /-!
 # `cc_binary_to_gray`: its obligations, for every legal `Width`
 
-Proofs of the propositions that `pulp-formal prepare cc_binary_to_gray --backend lean` generates,
-from the RTL, the canonical spec and the models of pulp-formal. `Width` ranges over its
+Proofs of the propositions that `pulp-formal prepare cc_binary_to_gray --backend sv2lean` generates,
+from the RTL, the canonical spec and the harnesses of pulp-formal. `Width` ranges over its
 declared type, `int unsigned` (`BitVec 32`), restricted only by the spec's parameter-only
 assumption `legal_width: Width > 0 && Width <= 32'h7FFF_FFFF`.
 

@@ -162,7 +162,7 @@ def _watched(dut, spec, kinds):
     if {'rtl', INVALID} & set(kinds):
         watched[dut + '.sv'] = ('RTL-as-spec changed',
                                 'declares {}, whose RTL is its own canonical spec'.format(dut))
-    if {'executable', 'properties', INVALID} & set(kinds):
+    if {'executable', 'predicate', INVALID} & set(kinds):
         watched[spec + '.sv'] = ('Canonical spec changed',
                                  'declares {}, the canonical spec of {}'.format(spec, dut))
     return watched

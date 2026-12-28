@@ -1,12 +1,13 @@
 # Copyright 2026 ETH Zurich and University of Bologna.
 # Solderpad Hardware License, Version 0.51, see LICENSE for details.
 # SPDX-License-Identifier: SHL-0.51
-"""The shared parameterized models: one builder for every binding of the parameters.
+"""The harnesses that all configurations share.
 
-A model's top declares the DUT's parameter port list as written in its source and forwards it
-to the instances by name. A concrete binding (Yosys, Jasper) differs from the free one (Lean)
-only in the defaults of the public parameters. These tests need no backend: they read the
-declarations with slang's syntax (pyslang) and elaborate the generated tops with slang."""
+A harness's top declares the DUT's parameter port list as written in its source and forwards it
+to the instances by name, so it is the same for every binding of the parameters. The top with the
+values of a configuration, for Jasper, differs from it only in the defaults of the public
+parameters. These tests need no backend: they read the declarations with slang's syntax (pyslang)
+and elaborate the generated tops with slang."""
 
 import re
 import shutil
@@ -15,8 +16,8 @@ from pathlib import Path
 import pytest
 
 from conftest import FIXTURES
-from pulp_formal import bind, frontend, gate, models
-from pulp_formal.backends import CONCRETE, FREE
+from pulp_formal import bind, frontend, gate, harnesses
+from pulp_formal.backends import FREE
 from pulp_formal.report import FAILED, PROVEN, UNSUPPORTED
 from pulp_formal.scope import configurations, load_scope
 
@@ -28,7 +29,8 @@ CASES = [('lzc', 'fixture_lzc'), ('counter', 'fixture_counter'), ('fifo', 'fixtu
          (None, 'cc_binary_to_gray')]
 
 
-def job_of(tmp_path, fixture, dut, cfg=None, binding=FREE):
+def job_of(tmp_path, fixture, dut):
+    """The free job of `dut`."""
     if fixture is None:
         flist = tmp_path / 'sources.f'
         spec_dir = REPO / 'formal' / 'specs' / 'cc_binary_to_gray'
@@ -40,17 +42,14 @@ def job_of(tmp_path, fixture, dut, cfg=None, binding=FREE):
         if not root.exists():
             shutil.copytree(str(FIXTURES / fixture), str(root))
         scope = load_scope(root / 'scope.yaml', root / 'sources.f', dut)
-    return gate.Job(scope, cfg or {}, tmp_path / binding, ['yosys'], ['sby'], 60,
-                    binding=binding)
+    return gate.Job(scope, {}, tmp_path / FREE, ['yosys'], ['sby'], 60, binding=FREE)
 
 
-def models_of(job, design):
-    out = {}
-    for ob in gate.OBLIGATIONS[job.scope['spec_kind']]:
-        if ob in models.OBLIGATIONS:
-            name = models.OBLIGATIONS[ob]
-            out[name] = models.build(job, design, name)
-    return out
+def harnesses_of(tmp_path, job):
+    """{harness name: Harness} of the IP of `job`, as the gate generates them."""
+    generated = gate.generate(job.scope, lambda: frontend.read_sources(job.scope['flist']),
+                              tmp_path / 'harnesses')
+    return {harnesses.OBLIGATIONS[ob]: harness for ob, harness in generated.items()}
 
 
 def declare(job):
@@ -59,49 +58,45 @@ def declare(job):
 
 
 @pytest.mark.parametrize('fixture,dut', CASES)
-def test_concrete_and_free_models_differ_only_in_parameter_defaults(tmp_path, fixture, dut):
-    free = job_of(tmp_path, fixture, dut)
-    design = declare(free)
-    cfgs = list(configurations(free.scope))
-    for cfg in (cfgs[0], cfgs[-1]):
-        concrete = job_of(tmp_path, fixture, dut, cfg, CONCRETE)
-        free_models, concrete_models = models_of(free, design), models_of(concrete, design)
-        assert free_models.keys() == concrete_models.keys()
-        decls = design.decls[dut]
-        for name, f in free_models.items():
-            c = concrete_models[name]
-            assert (f.roles, f.targets, f.cover, f.strip, f.independent) == \
-                (c.roles, c.targets, c.cover, c.strip, c.independent)
-            top = c.top
-            for p in decls.params:
+def test_a_configuration_changes_only_parameter_defaults(tmp_path, fixture, dut):
+    job = job_of(tmp_path, fixture, dut)
+    params = declare(job).decls[dut].params
+    cfgs = list(configurations(job.scope))
+    for name, harness in harnesses_of(tmp_path, job).items():
+        assert harness.path.read_text() == harness.top(), name
+        for cfg in (cfgs[0], cfgs[-1]):
+            top = harness.top(cfg)
+            for p in params:
                 if p.public and p.name in cfg:
                     assert top.count(p.declaration(cfg[p.name])) == 1, (name, p)
                     top = top.replace(p.declaration(cfg[p.name]), p.declaration())
-            assert top == f.top, name
-            # Parameters are forwarded by name, never given values in an instantiation.
-            assert not re.search(r'\.\w+\((?!\w+\))', ' '.join(
-                re.findall(r'#\((.*?)\) i_', f.top))), name
+            assert top == harness.top(), name
+        # Parameters are forwarded by name, never given values in an instantiation.
+        assert not re.search(r'\.\w+\((?!\w+\))', ' '.join(
+            re.findall(r'#\((.*?)\) i_', harness.top()))), name
 
 
 def test_concrete_tops_elaborate_with_the_values_of_the_configuration(tmp_path):
-    """slang elaborates each concrete top of cc_binary_to_gray with the instances at the
-    configuration's values and the ports as wide as the DUT's (the role of the old integer
-    widths)."""
+    """slang elaborates each top of cc_binary_to_gray with the instances at the configuration's
+    values and the ports as wide as the DUT's, both the shared top, with the values given to
+    slang, and the top with the values as defaults."""
     pyslang = pytest.importorskip('pyslang')
     from pyslang import ast, syntax
-    free = job_of(tmp_path, None, 'cc_binary_to_gray')
-    design = declare(free)
+    generated = harnesses_of(tmp_path, job_of(tmp_path, None, 'cc_binary_to_gray'))
     for width in (1, 7, 64):
-        job = job_of(tmp_path, None, 'cc_binary_to_gray', {'Width': width}, CONCRETE)
-        for name, model in models_of(job, design).items():
+        tops = [(name, top, overrides) for name, harness in generated.items()
+                for top, overrides in ((harness.top(), ['Width={}'.format(width)]),
+                                       (harness.top({'Width': width}), []))]
+        for name, source, overrides in tops:
             opts = ast.CompilationOptions()
+            opts.paramOverrides = overrides
             # slang keeps views of these strings: they must outlive the compilation.
             top_name = 'pf_' + name
             opts.topModules = {top_name}
             comp = ast.Compilation(pyslang.Bag([opts]))
             sources = [(REPO / 'src' / 'cc_binary_to_gray.sv').read_text(),
                        (REPO / 'formal' / 'specs' / 'cc_binary_to_gray' /
-                        'cc_binary_to_gray_spec.sv').read_text(), model.top]
+                        'cc_binary_to_gray_spec.sv').read_text(), source]
             tree = syntax.SyntaxTree.fromText('\n'.join(sources))
             comp.addSyntaxTree(tree)
             [top] = comp.getRoot().topInstances
@@ -138,8 +133,11 @@ def test_free_interface_distinguishes_text_from_mismatch(tmp_path):
     assert res['status'] == FAILED, res
 
 
-def test_free_design_refuses_bound_child_specs(tmp_path):
+def test_free_design_refuses_specs_of_submodules(tmp_path):
     job = job_of(tmp_path, 'pick', 'fixture_pick_pair')
+    # Its separate spec has no submodules, so there is nothing to bind.
+    assert 'bind ' not in Path(bind.free(job)).read_text().split('\n', 1)[1]
+    job.scope.update(spec_kind='rtl', spec='fixture_pick_pair')
     with pytest.raises(bind.BindError) as e:
         bind.free(job)
     assert e.value.status == UNSUPPORTED and 'fixture_pick' in str(e.value)

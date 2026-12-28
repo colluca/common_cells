@@ -118,7 +118,6 @@ class Instance:
 @dataclasses.dataclass
 class Ast:
     instances: list  # Instance of each top module
-    packages: list   # names of the packages of the sources
 
 
 def parse_ast(output):
@@ -127,10 +126,7 @@ def parse_ast(output):
     if match is None:
         raise ValueError('no AST in the output')
     root, _ = json.JSONDecoder().raw_decode(output[match.start():])
-    members = root.get('members', [])
-    return Ast([_instance(n) for n in _find_instances(root)],
-               sorted({p['name'] for unit in members if unit.get('kind') == 'CompilationUnit'
-                       for p in unit.get('members', []) if p.get('kind') == 'Package'}))
+    return Ast([_instance(n) for n in _find_instances(root)])
 
 
 def _find_instances(node):

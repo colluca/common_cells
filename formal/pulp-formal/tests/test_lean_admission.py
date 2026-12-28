@@ -4,8 +4,8 @@
 """The admission of Lean proofs rejects what is not a proof of the exact proposition.
 
 Each test writes a proof module against a small module of propositions, in a Lake workspace
-like the one the `lean` backend writes, and checks the verdict of `proof_admission.admit`.
-Those that build it are `lean_only`: they need Lake and sv2lean's built Lean package (for
+like the one the `sv2lean` backend writes, and checks the verdict of `proof_admission.admit`.
+Those that build it are `sv2lean_only`: they need Lake and sv2lean's built Lean package (for
 ASIClib's audit)."""
 
 import os
@@ -71,14 +71,14 @@ def admit(ws, tmp_path, text, theorems=THEOREMS):
                                  env())
 
 
-@pytest.mark.lean_only
+@pytest.mark.sv2lean_only
 def test_a_proof_of_every_proposition_is_accepted(workspace, tmp_path):
     res = admit(workspace, tmp_path, GOOD)
     assert {t: r['status'] for t, r in res.items()} == {t: PROVEN for t, _ in THEOREMS}
     assert set(res['Proofs.two_bits']['axioms']) <= set(proof_admission.APPROVED_AXIOMS)
 
 
-@pytest.mark.lean_only
+@pytest.mark.sv2lean_only
 @pytest.mark.parametrize('proof,status,why', [
     # sorry compiles, with a warning; the audit finds sorryAx.
     (GOOD.replace('fun n => rfl', 'by sorry'), MISSING, 'sorryAx'),
@@ -100,7 +100,7 @@ def test_a_wrong_or_missing_proof_of_one_proposition_is_rejected(workspace, tmp_
     assert res['Proofs.two_bits']['status'] == PROVEN
 
 
-@pytest.mark.lean_only
+@pytest.mark.sv2lean_only
 @pytest.mark.parametrize('extra,why', [
     ('axiom cheat : Propositions.add_zero', 'axiom'),
     ('theorem t : 2 + 2 = 4 := by native_decide', 'native_decide'),
@@ -113,13 +113,13 @@ def test_forbidden_commands_are_refused_before_anything_runs(workspace, tmp_path
     assert all(r['status'] == ERROR and why in r['detail'] for r in res.values()), res
 
 
-@pytest.mark.lean_only
+@pytest.mark.sv2lean_only
 def test_an_unapproved_import_is_refused(workspace, tmp_path):
     res = admit(workspace, tmp_path, 'import Lean\n' + GOOD)
     assert all(r['status'] == ERROR and 'import of Lean' in r['detail'] for r in res.values())
 
 
-@pytest.mark.lean_only
+@pytest.mark.sv2lean_only
 def test_a_proof_module_that_does_not_compile_is_an_error(workspace, tmp_path):
     res = admit(workspace, tmp_path, GOOD.replace('fun n => rfl', 'fun n => n'))
     assert all(r['status'] == ERROR and 'does not compile' in r['detail']
@@ -131,7 +131,7 @@ def test_no_proof_module_is_missing(tmp_path):
     assert all(r['status'] == MISSING for r in res.values())
 
 
-@pytest.mark.lean_only
+@pytest.mark.sv2lean_only
 def test_a_trusted_file_that_changes_during_the_build_rejects_everything(workspace, tmp_path,
                                                                           monkeypatch):
     """Kernel checks do not isolate a proof module's elaboration from the machine: the

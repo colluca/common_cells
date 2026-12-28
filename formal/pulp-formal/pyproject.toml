@@ -20,6 +20,13 @@ dependencies = [
 [project.optional-dependencies]
 test = ["pytest>=7"]
 plot = ["matplotlib>=3.3"]
+# The documentation (mkdocs.yml), generated from the docstrings.
+docs = ["mkdocs>=1.6", "mkdocs-material>=9.5", "mkdocstrings[python]>=0.26"]
+
+# Installed by default by `uv sync` and `uv run`, so `uv run mkdocs serve` and `uv run pytest`
+# need no `--extra`.
+[dependency-groups]
+dev = ["pulp-formal[docs,plot,test]"]
 
 [project.scripts]
 pulp-formal = "pulp_formal.cli:main"

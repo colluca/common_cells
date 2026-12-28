@@ -100,7 +100,7 @@ end
 Every proof covers the inputs in the domain only: the quantifiers $\forall x$ in the formulas above range over $x \in D$.
 
 The domain is part of the spec, and is reviewed as such.
-The DUT is not allowed to narrow the domain: pulp-formal turns its assumptions into assertions, requirements that the DUT must meet on the domain of its spec.
+The DUT is not allowed to narrow the domain: pulp-formal ignores its assumptions, so the DUT must conform to its spec on the whole domain.
 
 By definition, input domain assumptions may read the inputs of the DUT only, never its outputs.
 
@@ -189,3 +189,17 @@ $$
 $$
 
 Finally, as for executable models, the [`spec.determinism`](obligations.md#obligations) obligation checks that no unknown (`x`) or undriven signals enter the predicate, i.e., that the predicate itself is a function: $P(x, y)$ is either true or false for every input $x \in D$ and output $y$.
+
+## Composition
+
+A spec may be **composite**: it may instantiate other IPs, which have specs of their own.
+A composite spec **inherits** the [input domains](#input-domain) of its submodules, and does not need to state them again: pulp-formal excludes every input for which a submodule would be driven outside of its domain.
+
+Let $E$ be the inputs that satisfy the assumptions stated in the composite spec itself, $S$ the set of its submodules, $D_s$ the input domain of a submodule $s$, and $x_s(x)$ the inputs that $s$ receives when those of the composite spec are $x$.
+The input domain of the composite spec is:
+
+$$
+D = \lbrace x \in E \mid \forall s \in S:\ x_s(x) \in D_s \rbrace
+$$
+
+The inherited domain must be reviewed as part of the spec: using a submodule outside of its domain by mistake is not reported as a failure, but silently narrows the domain.

@@ -3,33 +3,33 @@
 # SPDX-License-Identifier: SHL-0.51
 """End-to-end tests of care masks, and of domains on the state of the spec.
 
-A spec may give an output `o` of the DUT a care mask, an output `o_care`: only the bits that
-it cares are checked, and they must be determined. The combinational tests run on the lzc
+A spec may give an output `o` of the DUT a care mask, an output `o_care`: only the
+unmasked bits are checked, and they must be determined. The combinational tests run on the lzc
 fixture, with either backend; the sequential ones on the counter fixture and on the FIFO
-fixture, whose spec is a queue that cares its data only while it holds some, and whose domain
+fixture, whose spec is a queue that unmasks its data only while it holds some, and whose domain
 reads its own state: no push when full, no pop when empty.
 """
 
 import pytest
 
 from conftest import FixtureRun, all_equal
-from pulp_formal.report import FAILED, MISSING, PROVEN, VERIFIED
+from pulp_formal.report import FAILED, MISSING, PROVEN, VERIFIED_FOR_DECLARED_CONFIGURATIONS
 
 LZC_DUT = 'rtl/fixture_lzc.sv'
 LZC_SPEC = 'spec/fixture_lzc_spec.sv'
-LZC_PROPS = 'spec/fixture_lzc_props.sv'
+LZC_PREDICATE = 'spec/fixture_lzc_predicate.sv'
 WIDTHS = (2, 3)
 
 
 def assert_not_accepted(rc, report):
     assert rc != 0
-    assert report['claim'] != VERIFIED
+    assert report['claim'] != VERIFIED_FOR_DECLARED_CONFIGURATIONS
 
 
 def add_lzc_mask(fx, path, direction='output', width='CntWidth', value="{CntWidth{|in_i}}",
                  name='cnt_o_care'):
-    """Give `cnt_o` of the lzc spec in `path` a care mask: by default, the count is cared
-    only if the input has a one. No value leaves it unassigned."""
+    """Give `cnt_o` of the lzc spec in `path` a care mask: by default, the count is
+    unmasked only if the input has a one. No value leaves it unassigned."""
     fx.mutate(path, 'empty_o\n);', 'empty_o,\n  {} logic [{}-1:0] {}\n);'.format(
         direction, width, name))
     if value is not None:
@@ -42,23 +42,23 @@ def details(report, obligation):
 
 # Combinational, executable spec ---------------------------------------------------------
 
-def test_bits_that_are_not_cared_are_not_checked(fx):
+def test_masked_bits_are_not_checked(fx):
     # The DUT counts up to the far end for an all-zero input, where the spec says 0.
     fx.mutate(LZC_DUT, "      cnt_o = '0;\n      for", "      cnt_o = '1;\n      for")
     rc, report = fx.prove(widths='2,3')
     assert all_equal(report, 'conformance', WIDTHS, FAILED)
     assert_not_accepted(rc, report)
-    # The count is not cared for an all-zero input.
+    # The count is masked for an all-zero input.
     add_lzc_mask(fx, LZC_SPEC)
     rc, report = fx.prove()
     assert rc == 0
     assert all_equal(report, 'interface', WIDTHS, PROVEN)
     assert all("care masks ['cnt_o_care']" in d for d in details(report, 'interface'))
     assert all_equal(report, 'conformance', WIDTHS, PROVEN)
-    assert report['claim'] == VERIFIED
+    assert report['claim'] == VERIFIED_FOR_DECLARED_CONFIGURATIONS
 
 
-def test_bits_that_are_cared_are_checked(fx):
+def test_unmasked_bits_are_checked(fx):
     add_lzc_mask(fx, LZC_SPEC)
     # Wrong for an input with a one: the count of the last one, not the first.
     fx.mutate(LZC_DUT, '    // Scan from the far end, so that the last hit is the first one.\n'
@@ -81,8 +81,8 @@ def test_undefined_care_mask_fails_determinism(fx):
     assert_not_accepted(rc, report)
 
 
-def test_output_may_be_undefined_where_it_is_not_cared(fx):
-    # Undefined for an all-zero input, which the mask does not care.
+def test_output_may_be_undefined_where_it_is_masked(fx):
+    # Undefined for an all-zero input, where it is masked.
     fx.mutate(LZC_SPEC, "cnt_o   = '0;", "cnt_o   = 'x;")
     add_lzc_mask(fx, LZC_SPEC)
     rc, report = fx.prove(widths='2,3')
@@ -106,37 +106,37 @@ def test_malformed_care_mask_fails_interface(fx, kw):
     assert_not_accepted(rc, report)
 
 
-# Combinational, property spec -----------------------------------------------------------
+# Combinational, predicate spec -----------------------------------------------------------
 
-def prove_props(fx, widths='2,3'):
-    fx.edit_scope(lambda s: s.update(spec_kind='properties'))
-    return fx.prove(widths, spec='fixture_lzc_props')
+def prove_predicate(fx, widths='2,3'):
+    fx.edit_scope(lambda s: s.update(spec_kind='predicate'))
+    return fx.prove(widths, spec='fixture_lzc_predicate')
 
 
 LEAVE_ZERO_COUNT_FREE = ("((in_i == '0) ? (cnt_o == '0) : first_one)",
                          "((in_i == '0) || first_one)")
 
 
-def test_property_spec_must_determine_only_the_bits_it_cares(fx):
-    fx.mutate(LZC_PROPS, *LEAVE_ZERO_COUNT_FREE)
-    rc, report = prove_props(fx)
+def test_property_spec_must_determine_only_the_unmasked_bits(fx):
+    fx.mutate(LZC_PREDICATE, *LEAVE_ZERO_COUNT_FREE)
+    rc, report = prove_predicate(fx)
     assert all_equal(report, 'spec.uniqueness', WIDTHS, FAILED)
     assert_not_accepted(rc, report)
-    add_lzc_mask(fx, LZC_PROPS)
-    rc, report = prove_props(fx)
+    add_lzc_mask(fx, LZC_PREDICATE)
+    rc, report = prove_predicate(fx)
     assert rc == 0
     for ob in ('interface', 'spec.determinism', 'spec.uniqueness', 'spec.totality',
                'conformance'):
         assert all_equal(report, ob, WIDTHS, PROVEN), ob
-    assert report['spec'] == {'module': 'fixture_lzc_props', 'kind': 'properties'}
+    assert report['spec'] == {'module': 'fixture_lzc_predicate', 'kind': 'predicate'}
 
 
 def test_care_mask_of_a_property_spec_cannot_hide_an_output_it_reads(fx):
-    # Every output is cared nowhere it is 1, so each output is equal to any other on the
-    # bits that its own mask cares; but the masks of two outputs differ.
-    fx.mutate(LZC_PROPS, *LEAVE_ZERO_COUNT_FREE)
-    add_lzc_mask(fx, LZC_PROPS, value='~cnt_o')
-    rc, report = prove_props(fx)
+    # Every output is masked wherever it is 1, so each output is equal to any other on the
+    # bits that its own mask leaves unmasked; but the masks of two outputs differ.
+    fx.mutate(LZC_PREDICATE, *LEAVE_ZERO_COUNT_FREE)
+    add_lzc_mask(fx, LZC_PREDICATE, value='~cnt_o')
+    rc, report = prove_predicate(fx)
     assert all_equal(report, 'spec.uniqueness', WIDTHS, FAILED)
     assert_not_accepted(rc, report)
 
@@ -158,7 +158,7 @@ def ctr_status(report, obligation, width):
 
 
 @pytest.mark.jasper_only
-def test_synchronous_reset_output_is_cared_out_of_reset(ctr):
+def test_synchronous_reset_output_is_unmasked_out_of_reset(ctr):
     # A synchronous reset leaves the count arbitrary in cycle 0, and unchanged in a cycle
     # with reset asserted.
     ctr.mutate(CTR_DUT, '  always_ff @(posedge clk_i or negedge rst_ni) begin',
@@ -167,7 +167,7 @@ def test_synchronous_reset_output_is_cared_out_of_reset(ctr):
     rc, report = ctr.prove()
     assert ctr_status(report, 'conformance', 2) == FAILED
     assert_not_accepted(rc, report)
-    # Cared only with reset released.
+    # Unmasked only with reset released.
     ctr.mutate(CTR_SPEC, '  output logic             wrap_o\n',
                '  output logic             wrap_o,\n'
                '  output logic [Width-1:0] q_o_care,\n'
@@ -176,7 +176,7 @@ def test_synchronous_reset_output_is_cared_out_of_reset(ctr):
                                         '  assign wrap_o_care = rst_ni;\n\nendmodule')
     rc, report = ctr.prove()
     assert rc == 0
-    assert report['claim'] == VERIFIED
+    assert report['claim'] == VERIFIED_FOR_DECLARED_CONFIGURATIONS
 
 
 @pytest.fixture
@@ -187,7 +187,7 @@ def fifo(tmp_path, backend):
 FIFO_DUT = 'rtl/fixture_fifo.sv'
 FIFO_SPEC = 'spec/fixture_fifo_spec.sv'
 FIFO_OBLIGATIONS = ('interface', 'fragment', 'spec.domain_determinism', 'spec.determinism',
-                    'spec.domain', 'conformance', 'composition')
+                    'spec.domain', 'conformance')
 
 
 def fifo_statuses(report, obligation):
@@ -197,13 +197,13 @@ def fifo_statuses(report, obligation):
 
 @pytest.mark.jasper_only
 def test_fifo_is_proven_against_a_queue(fifo):
-    # Its data is arbitrary while it is empty, which the mask does not care. The assumptions
-    # of the DUT hold on the domain of the spec, which reads the state of the spec.
+    # Its data is arbitrary while it is empty, where it is masked. The domain of the spec reads
+    # the state of the spec.
     rc, report = fifo.prove()
     assert rc == 0
     for ob in FIFO_OBLIGATIONS:
         assert set(fifo_statuses(report, ob).values()) == {PROVEN}, ob
-    assert report['claim'] == VERIFIED
+    assert report['claim'] == VERIFIED_FOR_DECLARED_CONFIGURATIONS
 
 
 @pytest.mark.jasper_only
@@ -242,16 +242,4 @@ def test_queue_without_a_care_mask_fails_determinism(fifo):
     fifo.edit_scope(lambda s: s['parameters'].update(Depth=[2]))
     rc, report = fifo.prove()
     assert set(fifo_statuses(report, 'spec.determinism').values()) == {FAILED}
-    assert_not_accepted(rc, report)
-
-
-@pytest.mark.jasper_only
-def test_fifo_used_outside_the_domain_of_its_spec_fails_composition(fifo):
-    # The assumption of the DUT is stricter than the domain of the spec, which allows a pop
-    # when it holds one entry.
-    fifo.mutate(FIFO_DUT, 'empty_o |-> !pop_i);', '(cnt_q <= 1) |-> !pop_i);')
-    fifo.edit_scope(lambda s: s['parameters'].update(Depth=[2]))
-    rc, report = fifo.prove()
-    assert set(fifo_statuses(report, 'conformance').values()) == {PROVEN}
-    assert set(fifo_statuses(report, 'composition').values()) == {FAILED}
     assert_not_accepted(rc, report)

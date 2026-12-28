@@ -1,12 +1,12 @@
 # Copyright 2026 ETH Zurich and University of Bologna.
 # Solderpad Hardware License, Version 0.51, see LICENSE for details.
 # SPDX-License-Identifier: SHL-0.51
-"""The `jasper` backend: Cadence Jasper proves the models (`models.py`), for combinational and
+"""The `jasper` backend: Cadence Jasper proves the harnesses (`harnesses.py`), for combinational and
 sequential designs.
 
 One session per configuration reads the sources, with the bind statements, and runs every
-model. A role is a Tcl
-procedure on the properties of its instance (`PROCS`). Each model must have as many targets as
+harness. A role is a Tcl
+procedure on the properties of its instance (`PROCS`). Each harness must have as many targets as
 the frontend found properties for it: Jasper ignores `initial` and `final` blocks, and must
 have read every other property.
 
@@ -21,7 +21,7 @@ from pathlib import Path
 
 from . import slang
 from .backends import Backend
-from .models import DEPENDENT, clocking
+from .harnesses import DEPENDENT, clocking
 from .report import ERROR, FAILED, PROVEN, TIMEOUT, UNKNOWN
 from .util import DEFINES, run_cmd, tool_version
 
@@ -34,60 +34,76 @@ class JasperBackend(Backend):
         return {'jasper': tool_version(jasper, '-version')}
 
     def prove(self, job, design, checks, proofs):
-        models = checks + proofs
+        harnesses = checks + proofs
         flist = job.workdir / 'jasper.f'
         try:
             file_list(flist, slang.flist_entries(job.scope['flist']))
         except slang.FileListError as e:
             return {m.name: {'status': ERROR, 'evidence': None, 'detail': str(e)}
-                    for m in models}, None
-        tops = job.workdir / 'pf_models.sv'
-        tops.write_text('\n'.join(m.top for m in models))
+                    for m in harnesses}, None
+        tops = job.workdir / 'pf_harnesses.sv'
+        # Not the files that the configurations share: those do not set the parameters.
+        tops.write_text('\n'.join(m.top(job.cfg) for m in harnesses))
         body = ['analyze -sv12 -f {} {} {}'.format(flist, design.binds, tops)]
-        body += [_tcl(job, m) for m in models]
+        body += [_tcl(job, m) for m in harnesses]
         session = run(job, 'jasper_prove', '\n'.join(body),
-                      job.timeout * (len(models) + 1) + 300)
+                      job.timeout * (len(harnesses) + 1) + 300)
         res = {}
-        for m in models:
+        for m in harnesses:
             res[m.name] = _dependence(session, m) or verdict(
                 session, m.name, m.cover, m.proven, m.failed,
-                expected=sum(1 for p in m.targets
-                             if p.procedure not in ('Initial', 'Final')),
-                strip=m.strip)
+                expected=_expected(m, design))
         return res, None
 
 
-def _tcl(job, model):
-    """The Tcl block that elaborates `model`, sets up its clock and reset, applies its roles,
+def _expected(harness, design):
+    """How many properties Jasper must find to prove in `harness`, on `design`: its cover, or the
+    assertions that remain once its roles are applied, but those in `initial` and `final`
+    blocks."""
+    if harness.cover:
+        return 1
+    count = harness.asserts
+    for instance, side in harness.instances.items():
+        for p in getattr(design, side).properties:
+            flavor = p.flavor
+            for r in harness.roles:
+                if r.flavor == flavor and r.instance in ('', instance):
+                    flavor = {'to_assert': 'assert', 'to_assume': 'assume'}.get(r.action)
+            count += flavor == 'assert' and p.procedure not in ('Initial', 'Final')
+    return count
+
+
+def _tcl(job, harness):
+    """The Tcl block that elaborates `harness`, sets up its clock and reset, applies its roles,
     and proves its targets."""
     clocks = clocking(job)
     # Jasper black-boxes multipliers, dividers and large arrays by default, which frees their
     # outputs: a cover could then be reached, or an assumption met, that the design rules out.
-    lines = ['elaborate -disable_auto_bbox -top pf_' + model.name,
+    lines = ['elaborate -disable_auto_bbox -top pf_' + harness.name,
              "pf_sequential {} {} 1'b{}".format(*clocks) if clocks else 'pf_combinational']
-    if model.independent:
-        inst, prefix = model.independent
+    if harness.independent:
+        inst, prefix = harness.independent
         lines += ['foreach a [pf_props assume {}] {{'.format(inst),
                   '  foreach s [get_fanin $a -transitive] {',
                   '    if {{[string match {}* $s]}} {{ pf_emit dependence {} $a $s }}'.format(
-                      prefix, model.name),
+                      prefix, harness.name),
                   '  }',
                   '}']
-    for r in model.roles:
+    for r in harness.roles:
         props = '[pf_props {} "{}"]'.format(r.flavor, r.instance)
         if r.action == 'remove':
             lines.append('pf_remove {} {}'.format(r.flavor, props))
         else:
             lines.append('pf_{} {}'.format(r.action, props))
     lines.append('pf_prove {} {}'.format(
-        model.name, '[pf_list cover]' if model.cover else '[pf_props assert ""]'))
-    return 'pf_model {} {{\n{}\n}}\n'.format(model.name, '\n'.join('  ' + l for l in lines))
+        harness.name, '[pf_list cover]' if harness.cover else '[pf_props assert ""]'))
+    return 'pf_harness {} {{\n{}\n}}\n'.format(harness.name, '\n'.join('  ' + l for l in lines))
 
 
-def _dependence(session, model):
-    """FAILED if an assumption of `model` reads a signal it must not (`independent`)."""
+def _dependence(session, harness):
+    """FAILED if an assumption of `harness` reads a signal it must not (`independent`)."""
     deps = sorted({rec[2] for rec in session.records
-                   if rec[0] == 'dependence' and rec[1] == model.name})
+                   if rec[0] == 'dependence' and rec[1] == harness.name})
     if deps:
         return {'status': FAILED, 'evidence': session.log,
                 'detail': '{} ({})'.format(DEPENDENT, ', '.join(map(short_name, deps)))}
@@ -152,27 +168,27 @@ proc pf_sequential {clk rst asserted} {
 proc pf_combinational {} { clock -none; reset -none }
 
 # Prove `targets`, and emit the status of each, and the trace of each counterexample.
-proc pf_prove {model targets} {
-  pf_emit targets $model [llength $targets]
+proc pf_prove {harness targets} {
+  pf_emit targets $harness [llength $targets]
   if {[llength $targets]} { prove -property $targets }
   set n 0
   foreach t $targets {
     set st [get_status $t]
-    pf_emit status $model $t $st
+    pf_emit status $harness $t $st
     if {$st eq "cex"} {
-      set vcd [file join [pwd] "cex_${model}_[incr n].vcd"]
+      set vcd [file join [pwd] "cex_${harness}_[incr n].vcd"]
       if {![catch {visualize -violation -property $t -batch; visualize -save -vcd $vcd -force}]} {
-        pf_emit trace $model $t $vcd
+        pf_emit trace $harness $t $vcd
       }
     }
   }
 }
 
-# Run the model `body`; any Tcl error is the model's result.
-proc pf_model {model body} {
-  pf_emit begin $model
-  if {[catch {uplevel 1 $body} msg]} { pf_emit error $model [string map {"\n" " "} $msg] }
-  pf_emit end $model
+# Run the harness `body`; any Tcl error is the harness's result.
+proc pf_harness {harness body} {
+  pf_emit begin $harness
+  if {[catch {uplevel 1 $body} msg]} { pf_emit error $harness [string map {"\n" " "} $msg] }
+  pf_emit end $harness
 }
 '''
 
@@ -219,57 +235,56 @@ def run(job, name, body, timeout):
     return Session(rc, str(log), records, out)
 
 
-def model_results(session):
-    """{model: {statuses, error, targets, ended, traces}} of the models run in `session`: the
-    Jasper status of each target property, the error that stopped the model, if any, the
+def harness_results(session):
+    """{harness: {statuses, error, targets, ended, traces}} of the harnesses run in `session`: the
+    Jasper status of each target property, the error that stopped the harness, if any, the
     number of targets it reported, whether it ran to its end, and the trace of each
     counterexample."""
     found = {}
     for rec in session.records:
-        kind, model = rec[0], rec[1] if len(rec) > 1 else None
+        kind, harness = rec[0], rec[1] if len(rec) > 1 else None
         if kind == 'begin':
-            found[model] = {'statuses': {}, 'error': None, 'targets': None, 'ended': False,
+            found[harness] = {'statuses': {}, 'error': None, 'targets': None, 'ended': False,
                             'traces': {}}
         elif kind == 'trace':
-            found[model]['traces'][rec[2]] = rec[3]
+            found[harness]['traces'][rec[2]] = rec[3]
         elif kind == 'targets':
-            found[model]['targets'] = int(rec[2])
+            found[harness]['targets'] = int(rec[2])
         elif kind == 'status':
-            found[model]['statuses'][rec[2]] = rec[3]
+            found[harness]['statuses'][rec[2]] = rec[3]
         elif kind == 'error':
-            found[model]['error'] = rec[2] if len(rec) > 2 else 'unknown error'
+            found[harness]['error'] = rec[2] if len(rec) > 2 else 'unknown error'
         elif kind == 'end':
-            found[model]['ended'] = True
+            found[harness]['ended'] = True
     return found
 
 
-def verdict(session, model, cover=False, proven='', failed='', expected=None, strip=''):
-    """The result of `model` in `session`: PROVEN, with the detail `proven`, if every target
+def verdict(session, harness, cover=False, proven='', failed='', expected=None):
+    """The result of `harness` in `session`: PROVEN, with the detail `proven`, if every target
     is proven (or, with `cover`, covered); FAILED, with `failed` and the failing targets, if
-    any is refuted; UNKNOWN if any is undecided; TIMEOUT or ERROR if the session or the model
-    did not finish. With `expected`, the model must have that many targets. Property names
-    in the detail lose the prefix `strip`."""
+    any is refuted; UNKNOWN if any is undecided; TIMEOUT or ERROR if the session or the harness
+    did not finish. With `expected`, the harness must have that many targets."""
     ev = session.log
     if session.rc is None:
         return {'status': TIMEOUT, 'detail': 'jasper timed out', 'evidence': ev}
-    res = model_results(session).get(model)
+    res = harness_results(session).get(harness)
     if res is None or not res['ended'] or res['targets'] is None:
         if res and res['error']:
             return {'status': ERROR, 'evidence': ev,
-                    'detail': 'model {} failed: {}'.format(model, res['error'])}
+                    'detail': 'harness {} failed: {}'.format(harness, res['error'])}
         return {'status': ERROR, 'evidence': ev,
-                'detail': 'model {} did not run: {}'.format(model, session.output.strip()[-2000:])}
+                'detail': 'harness {} did not run: {}'.format(harness, session.output.strip()[-2000:])}
     if res['error']:
         return {'status': ERROR, 'evidence': ev,
-                'detail': 'model {} failed: {}'.format(model, res['error'])}
+                'detail': 'harness {} failed: {}'.format(harness, res['error'])}
     if expected is not None and res['targets'] != expected:
         return {'status': ERROR, 'evidence': ev,
-                'detail': 'model {} has {} properties to prove, not {}'.format(
-                    model, res['targets'], expected)}
+                'detail': 'harness {} has {} properties to prove, not {}'.format(
+                    harness, res['targets'], expected)}
     if len(res['statuses']) != res['targets']:
         return {'status': ERROR, 'evidence': ev,
-                'detail': 'model {}: {} of {} results'.format(
-                    model, len(res['statuses']), res['targets'])}
+                'detail': 'harness {}: {} of {} results'.format(
+                    harness, len(res['statuses']), res['targets'])}
     table = COVER_STATUS if cover else ASSERT_STATUS
     mapped = {name: table.get(st, UNKNOWN) for name, st in res['statuses'].items()}
     refuted = sorted(n for n, s in mapped.items() if s == FAILED)
@@ -278,8 +293,8 @@ def verdict(session, model, cover=False, proven='', failed='', expected=None, st
         traces = [res['traces'][n] for n in refuted if n in res['traces']]
         return {'status': FAILED, 'evidence': traces[0] if traces else ev,
                 'detail': '{} (failed: {})'.format(failed, ', '.join(
-                    short_name(n, strip) for n in refuted))}
-    undecided = sorted('{} {}'.format(short_name(n, strip), res['statuses'][n])
+                    short_name(n) for n in refuted))}
+    undecided = sorted('{} {}'.format(short_name(n), res['statuses'][n])
                        for n, s in mapped.items() if s != PROVEN)
     if undecided:
         return {'status': UNKNOWN, 'evidence': ev,
@@ -287,8 +302,7 @@ def verdict(session, model, cover=False, proven='', failed='', expected=None, st
     return {'status': PROVEN, 'detail': proven, 'evidence': ev}
 
 
-def short_name(name, strip=''):
-    """A property name without the top module of its model, the prefix `strip`, or the
-    suffix of a converted property, e.g. `i_dut.i_child.legal_sel`."""
-    name = name.split('.', 1)[-1].split(':')[0]
-    return name[len(strip):] if strip and name.startswith(strip) else name
+def short_name(name):
+    """A property name without the top module of its harness, or the suffix of a converted
+    property, e.g. `i_spec.count`."""
+    return name.split('.', 1)[-1].split(':')[0]

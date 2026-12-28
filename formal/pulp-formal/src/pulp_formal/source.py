@@ -4,8 +4,8 @@
 """The declarations of modules, as written in their sources: their parameter port lists,
 their ports with their declared types, the modules they instantiate and their properties.
 
-The verification models (`models.py`) declare their parameters and ports with this text, so
-that one model can be bound either way: to the values of a configuration, or left free. It
+The verification harnesses (`harnesses.py`) declare their parameters and ports with this text, so
+that one harness can be bound either way: to the values of a configuration, or left free. It
 is read from slang's source-level syntax (pyslang), with slang's own driver, so a command file
 means what it means to slang; nothing is elaborated."""
 
@@ -19,7 +19,7 @@ from .util import DEFINES
 
 
 class SourceError(Exception):
-    """The sources cannot be read, or declare something a model cannot repeat."""
+    """The sources cannot be read, or declare something a harness cannot repeat."""
 
 
 @dataclasses.dataclass(frozen=True)
@@ -67,7 +67,7 @@ class Module:
     ports: list       # Port, in order
     instances: list   # names of the modules instantiated, also in generate blocks
     properties: list  # Property of each property statement in its syntax
-    error: str = ''   # why a model cannot declare it again; only a model that needs it fails
+    error: str = ''   # why a harness cannot declare it again; only a harness that needs it fails
 
     def port_types(self):
         return {p.name: p.type for p in self.ports}
@@ -174,12 +174,12 @@ def _module(m, sk):
     ports = []
     if hdr.ports is not None:
         if hdr.ports.kind != sk.AnsiPortList:
-            raise SourceError('{}: only ANSI port lists can be declared again in a model'.format(
+            raise SourceError('{}: only ANSI port lists can be declared again in a harness'.format(
                 hdr.name.valueText))
         for p in _items(hdr.ports.ports):
             if p.kind != sk.ImplicitAnsiPort or p.header.kind not in (sk.VariablePortHeader,
                                                                        sk.NetPortHeader):
-                raise SourceError('{}: port {} cannot be declared again in a model'.format(
+                raise SourceError('{}: port {} cannot be declared again in a harness'.format(
                     hdr.name.valueText, text(p)))
             h = p.header
             if p.declarator.dimensions and len(_items(p.declarator.dimensions)):

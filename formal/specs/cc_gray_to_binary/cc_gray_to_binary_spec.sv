@@ -10,7 +10,7 @@
 
 `include "common_cells/assertions.svh"
 
-/// Canonical property specification of `cc_gray_to_binary`: `z_o` is the binary number whose
+/// Canonical predicate specification of `cc_gray_to_binary`: `z_o` is the binary number whose
 /// Gray code is `a_i`.
 module cc_gray_to_binary_spec #(
   parameter int unsigned Width = 1

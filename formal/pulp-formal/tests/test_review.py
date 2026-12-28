@@ -153,8 +153,8 @@ def test_other_files_that_declare_the_spec_module_are_not_flagged(repo):
     ('ip_exe', {'formal/ip_exe/scope.yaml': 'spec_kind: rtl\nparameters:\n  Width: [1, 2]\n',
                 'formal/ip_exe/ip_exe_spec.sv': None},
      'executable', 'rtl'),
-    ('ip_rtl', {'formal/ip_rtl/scope.yaml': 'spec_kind: properties\nparameters:\n  Width: [1, 2]\n'},
-     'rtl', 'properties'),
+    ('ip_rtl', {'formal/ip_rtl/scope.yaml': 'spec_kind: predicate\nparameters:\n  Width: [1, 2]\n'},
+     'rtl', 'predicate'),
 ])
 def test_spec_kind_change(repo, ip, files, old, new):
     # The RTL changes too: it is flagged whether it is its own spec before or after.

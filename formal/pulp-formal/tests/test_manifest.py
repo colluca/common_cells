@@ -9,12 +9,13 @@ from pathlib import Path
 import pytest
 
 from pulp_formal.manifest import ManifestError, load_manifest
-from pulp_formal.report import ERROR, FAILED, PARTIAL, UNVERIFIED, VERIFIED
+from pulp_formal.report import (ERROR, FAILED, PARTIALLY_VERIFIED, UNVERIFIED,
+                                VERIFIED_FOR_DECLARED_CONFIGURATIONS)
 
-from test_composition import PAIR, UNCLAMPED
+from test_composition import PAIR
 
 PICK_IPS = ('fixture_pick', 'fixture_pick_pair')
-# The shared scope of the fixture is that of fixture_pick_pair; fixture_pick has a property spec.
+# The shared scope of the fixture is that of fixture_pick_pair; fixture_pick has a predicate spec.
 SCOPES = {'fixture_pick': 'pick_scope.yaml', 'fixture_pick_pair': 'scope.yaml'}
 
 
@@ -28,10 +29,10 @@ def test_scopes_are_relative_to_the_manifest(tmp_path):
     path = write(tmp_path / 'm' / 'manifest.yaml',
                  'ips:\n'
                  '  - {dut: a, scope: a/scope.yaml}\n'
-                 '  - {dut: b, scope: /abs/scope.yaml, spec: b_props}\n')
+                 '  - {dut: b, scope: /abs/scope.yaml, spec: b_predicate}\n')
     assert load_manifest(path) == [
         {'dut': 'a', 'scope': tmp_path / 'm' / 'a' / 'scope.yaml', 'spec': None},
-        {'dut': 'b', 'scope': Path('/abs/scope.yaml'), 'spec': 'b_props'}]
+        {'dut': 'b', 'scope': Path('/abs/scope.yaml'), 'spec': 'b_predicate'}]
 
 
 @pytest.mark.parametrize('text, error', [
@@ -76,7 +77,7 @@ def test_dut_or_manifest_is_required(pick):
 
 def prove_manifest(pick, entries):
     write(pick.root / SCOPES['fixture_pick'],
-          'spec_kind: properties\nparameters:\n  Width: {range: [2, 4]}\n')
+          'spec_kind: predicate\nparameters:\n  Width: {range: [2, 4]}\n')
     manifest = write(pick.root / 'manifest.yaml', 'ips:\n' + ''.join(
         '  - {{dut: {}, scope: {}}}\n'.format(dut, scope) for dut, scope in entries))
     rc, out = pick.run('prove', '--manifest', manifest, '--flist', pick.flist,
@@ -89,16 +90,18 @@ def prove_manifest(pick, entries):
 def test_every_ip_is_proven(pick):
     rc, out, reports = prove_manifest(pick, list(SCOPES.items()))
     assert rc == 0
-    assert {dut: r['claim'] for dut, r in reports.items()} == dict.fromkeys(PICK_IPS, VERIFIED)
+    assert {dut: r['claim'] for dut, r in reports.items()} == dict.fromkeys(
+        PICK_IPS, VERIFIED_FOR_DECLARED_CONFIGURATIONS)
     assert out.splitlines()[-1] == '2 of 2 IPs accepted'
 
 
 def test_one_failing_ip_fails_the_run_but_not_the_others(pick):
-    pick.mutate(PAIR, *UNCLAMPED)
+    # Wrong for one width only.
+    pick.mutate(PAIR, "hi_valid ? hi : 1'b0", 'hi_valid ? hi : Width == 3')
     rc, out, reports = prove_manifest(pick, list(SCOPES.items()))
     assert rc != 0
-    assert reports['fixture_pick']['claim'] == VERIFIED
-    assert reports['fixture_pick_pair']['claim'] == PARTIAL
+    assert reports['fixture_pick']['claim'] == VERIFIED_FOR_DECLARED_CONFIGURATIONS
+    assert reports['fixture_pick_pair']['claim'] == PARTIALLY_VERIFIED
     assert FAILED in {o['status'] for o in reports['fixture_pick_pair']['obligations']}
     assert out.splitlines()[-1] == '1 of 2 IPs accepted; not accepted: fixture_pick_pair'
 
@@ -107,7 +110,7 @@ def test_invalid_scope_is_reported_for_its_ip_only(pick):
     rc, out, reports = prove_manifest(pick, [('fixture_pick', SCOPES['fixture_pick']),
                                              ('fixture_pick_pair', 'missing.yaml')])
     assert rc != 0
-    assert reports['fixture_pick']['claim'] == VERIFIED
+    assert reports['fixture_pick']['claim'] == VERIFIED_FOR_DECLARED_CONFIGURATIONS
     pair = reports['fixture_pick_pair']
     assert pair['ip'] == 'fixture_pick_pair' and pair['claim'] == UNVERIFIED
     assert [(o['id'], o['status']) for o in pair['obligations']] == [('scope', ERROR)]

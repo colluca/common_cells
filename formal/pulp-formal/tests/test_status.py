@@ -11,8 +11,9 @@ import pytest
 
 from pulp_formal import cli
 from pulp_formal.gate import OBLIGATIONS
-from pulp_formal.report import (ERROR, FAILED, MISSING, PARTIAL, PROVEN, RTL_AS_SPEC,
-                                UNSUPPORTED, UNVERIFIED, VERIFIED, VERIFIED_DOMAIN)
+from pulp_formal.report import (ERROR, FAILED, MISSING, PARTIALLY_VERIFIED, PROVEN,
+                                RTL_AS_SPEC_FOR_DECLARED_CONFIGURATIONS, UNSUPPORTED, UNVERIFIED,
+                                VERIFIED, VERIFIED_FOR_DECLARED_CONFIGURATIONS)
 from pulp_formal.status import COLUMNS, cell, code_lines, metrics, row
 
 
@@ -93,21 +94,21 @@ def cells(row):
 
 
 
-def test_a_report_of_the_lean_backend(tree):
+def test_a_report_of_the_sv2lean_backend(tree):
     """A report with free parameters is verified for all of them, and adds no configuration
     to those proven."""
     configs = ['W=1', 'W=2']
-    free = report(VERIFIED_DOMAIN, 'executable', obligations('executable', ['free']))
+    free = report(VERIFIED, 'executable', obligations('executable', ['free']))
     free['domain'] = {'binding': 'free', 'scope_grid_unused': {}}
     summary, rows = tree(
         ['ip_free.sv', 'ip_exe.sv'], ['ip_free', 'ip_exe'],
         {'ip_free': free,
-         'ip_exe': report(VERIFIED, 'executable', obligations('executable', configs),
-                          configs, 2)})
+         'ip_exe': report(VERIFIED_FOR_DECLARED_CONFIGURATIONS, 'executable',
+                          obligations('executable', configs), configs, 2)})
     assert summary == [
-        '2 of 2 IPs have a spec: 1 verified for all parameters, 1 verified',
+        '2 of 2 IPs have a spec: 1 verified, 1 verified for declared configurations',
         'configurations proven: 2 of 2 declared']
-    assert rows['ip_free']['state'] == 'verified for all parameters'
+    assert rows['ip_free']['state'] == 'verified'
     # One job covers every value of the parameters.
     assert set(cells(rows['ip_free']).values()) - {'-'} == {'PROVEN 1/1'}
     assert metrics([['ip_free', rows['ip_free']['state'], 'executable'],
@@ -116,12 +117,13 @@ def test_a_report_of_the_lean_backend(tree):
 def test_every_state(tree):
     configs = ['W=1', 'W=2']
     reports = {
-        'ip_exe': report(VERIFIED, 'executable', obligations('executable', configs),
-                         configs, 2),
-        'ip_rtl': report(RTL_AS_SPEC, 'rtl', obligations('rtl', configs), configs, 2),
+        'ip_exe': report(VERIFIED_FOR_DECLARED_CONFIGURATIONS, 'executable',
+                         obligations('executable', configs), configs, 2),
+        'ip_rtl': report(RTL_AS_SPEC_FOR_DECLARED_CONFIGURATIONS, 'rtl',
+                         obligations('rtl', configs), configs, 2),
         'ip_bad': report(UNVERIFIED),
-        'ip_failing': report(PARTIAL, 'properties', obligations(
-            'properties', configs,
+        'ip_failing': report(PARTIALLY_VERIFIED, 'predicate', obligations(
+            'predicate', configs,
             lambda c, ob: FAILED if (c, ob) == ('W=2', 'conformance') else None),
             ['W=1'], 2),
     }
@@ -132,7 +134,8 @@ def test_every_state(tree):
         ['ip_exe', 'ip_rtl', 'ip_bad', 'ip_failing', 'ip_todo', 'ip_lost'], reports,
         kinds={'ip_todo': 'rtl'})
     assert summary == [
-        '6 of 7 IPs have a spec: 1 verified, 1 rtl as spec, 1 partial, 1 unverified, '
+        '6 of 7 IPs have a spec: 1 verified for declared configurations, '
+        '1 rtl as spec for declared configurations, 1 partial, 1 unverified, '
         '2 no report, 1 no spec',
         'configurations proven: 5 of 6 declared']
     # Packages and interfaces are not IPs.
@@ -149,7 +152,8 @@ def test_every_state(tree):
     assert set(cells(rows['ip_bad']).values()) == {'-'}
 
     exe = cells(rows['ip_exe'])
-    assert (rows['ip_exe']['state'], rows['ip_exe']['spec']) == ('verified', 'executable')
+    assert (rows['ip_exe']['state'], rows['ip_exe']['spec']) == (
+        'verified for declared configurations', 'executable')
     assert {ob: c for ob, c in exe.items() if c != '-'} == dict.fromkeys(
         OBLIGATIONS['executable'], 'PROVEN 2/2')
     # Obligations that the kind does not have.
@@ -203,22 +207,25 @@ def test_metrics():
         row('ip_todo', True, 'rtl', None),
         row('ip_lost', True, None, None),
         row('ip_bad', True, None, report(UNVERIFIED)),
-        row('ip_exe', True, 'executable', report(VERIFIED, 'executable',
-                                                 obligations('executable', configs), configs, 1)),
-        row('ip_rtl', True, 'rtl', report(RTL_AS_SPEC, 'rtl', obligations('rtl', configs),
-                                          configs, 1)),
-        row('ip_props', True, 'properties', report(PARTIAL, 'properties', [], [], 1)),
+        row('ip_exe', True, 'executable', report(
+            VERIFIED_FOR_DECLARED_CONFIGURATIONS, 'executable', obligations('executable', configs),
+            configs, 1)),
+        row('ip_rtl', True, 'rtl', report(
+            RTL_AS_SPEC_FOR_DECLARED_CONFIGURATIONS, 'rtl', obligations('rtl', configs),
+            configs, 1)),
+        row('ip_predicate', True, 'predicate', report(PARTIALLY_VERIFIED, 'predicate', [], [], 1)),
     ]
     # An RTL-as-spec IP is not verified; the kinds follow gate order, then the unknown ones.
     assert metrics(rows, {'ip_exe': (1, 2)}) == {'ips': 7, 'verified': 1, 'kinds': {
-        'executable': 1, 'properties': 1, 'rtl': 2, 'unknown': 2}, 'sizes': {'ip_exe': (1, 2)}}
+        'executable': 1, 'predicate': 1, 'rtl': 2, 'unknown': 2}, 'sizes': {'ip_exe': (1, 2)}}
 
 
 def test_plot(tree, tmp_path):
     pytest.importorskip('matplotlib')
     png = tmp_path / 'status.png'
-    reports = {'ip_a': report(VERIFIED, 'executable', obligations('executable', ['W=1']),
-                              ['W=1'], 1, module='ip_a_spec')}
+    reports = {'ip_a': report(VERIFIED_FOR_DECLARED_CONFIGURATIONS, 'executable',
+                              obligations('executable', ['W=1']), ['W=1'], 1,
+                              module='ip_a_spec')}
     # With the sizes of a spec, which add a chart.
     _, rows = tree(['ip_a.sv', 'ip_b.sv'], ['ip_a'], reports, extra=['--plot', str(png)],
                    files={'src/ip_a.sv': 'module ip_a;\nendmodule\n',
@@ -237,13 +244,14 @@ def test_code_lines(tmp_path):
 def test_spec_size(tree):
     configs = ['W=1']
     reports = {
-        'ip_exe': report(VERIFIED, 'executable', obligations('executable', configs),
-                         configs, 1, module='ip_exe_spec'),
-        'ip_rtl': report(RTL_AS_SPEC, 'rtl', obligations('rtl', configs), configs, 1,
-                         module='ip_rtl'),
+        'ip_exe': report(VERIFIED_FOR_DECLARED_CONFIGURATIONS, 'executable',
+                         obligations('executable', configs), configs, 1, module='ip_exe_spec'),
+        'ip_rtl': report(RTL_AS_SPEC_FOR_DECLARED_CONFIGURATIONS, 'rtl',
+                         obligations('rtl', configs), configs, 1, module='ip_rtl'),
         # Its spec file is missing, so it is not counted.
-        'ip_lost': report(VERIFIED, 'executable', obligations('executable', configs),
-                          configs, 1, module='ip_lost_spec'),
+        'ip_lost': report(VERIFIED_FOR_DECLARED_CONFIGURATIONS, 'executable',
+                          obligations('executable', configs), configs, 1,
+                          module='ip_lost_spec'),
     }
     summary, _ = tree(['ip_exe.sv', 'ip_rtl.sv', 'ip_lost.sv'], list(reports), reports,
                       files={'src/ip_exe.sv': 'module ip_exe;\n// c\nassign a = b;\n'

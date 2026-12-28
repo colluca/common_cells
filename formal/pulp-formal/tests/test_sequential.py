@@ -14,12 +14,12 @@ import pytest
 from conftest import FixtureRun
 from pulp_formal import jasper_backend as jasper
 from pulp_formal.report import (ERROR, FAILED, MISSING, PROVEN, TIMEOUT, UNKNOWN, UNSUPPORTED,
-                                VERIFIED)
+                                VERIFIED_FOR_DECLARED_CONFIGURATIONS)
 
 DUT = 'rtl/fixture_counter.sv'
 SPEC = 'spec/fixture_counter_spec.sv'
 OBLIGATIONS = ('interface', 'fragment', 'spec.domain_determinism', 'spec.determinism',
-               'spec.domain', 'conformance', 'composition')
+               'spec.domain', 'conformance')
 
 
 @pytest.fixture
@@ -49,7 +49,7 @@ def prove(ctr, widths, timeout=None):
 
 def assert_not_accepted(rc, report):
     assert rc != 0
-    assert report['claim'] != VERIFIED
+    assert report['claim'] != VERIFIED_FOR_DECLARED_CONFIGURATIONS
 
 
 def add(ctr, path, text):
@@ -66,9 +66,7 @@ def test_correct_design_is_proven(ctr):
     for w in (1, 2, 3):
         for ob in OBLIGATIONS:
             assert status(report, ob, w) == PROVEN, (w, ob)
-    assert report['claim'] == VERIFIED
-    # The RTL's own assertion, in full SVA, is proven by composition.
-    assert 'every property inside the DUT holds' in detail(report, 'composition', 2)
+    assert report['claim'] == VERIFIED_FOR_DECLARED_CONFIGURATIONS
     assert 'initial state' in detail(report, 'spec.determinism', 2)
 
 
@@ -96,16 +94,15 @@ def test_wrong_at_wraparound(ctr):
 
 @pytest.mark.jasper_only
 def test_reset_after_cycle_0_is_explored(ctr):
-    # A property of the RTL that only a reset after its release violates: Jasper's default
+    # A property of the spec that only a reset after its release violates: Jasper's default
     # reset analysis, which holds reset inactive after it, would prove it. A bug in the
     # outputs on a later reset is caught in cycle 0 already: the power-up state is arbitrary,
     # so any state that a later reset can start from is a possible state in cycle 0.
-    add(ctr, DUT, '  never_reset_again: assert property (@(posedge clk_i) '
+    add(ctr, SPEC, '  never_reset_again: assert property (@(posedge clk_i) '
                   'rst_ni ##1 rst_ni |=> rst_ni);')
     rc, report = prove(ctr, (2,))
-    assert status(report, 'conformance', 2) == PROVEN
-    assert status(report, 'composition', 2) == FAILED
-    assert 'never_reset_again' in detail(report, 'composition', 2)
+    assert status(report, 'conformance', 2) == FAILED
+    assert 'never_reset_again' in detail(report, 'conformance', 2)
     assert_not_accepted(rc, report)
 
 
@@ -136,16 +133,6 @@ def test_design_that_relies_on_an_initial_value_fails(ctr):
 
 
 @pytest.mark.jasper_only
-def test_failing_assertion_of_the_rtl_fails_composition(ctr):
-    ctr.mutate(DUT, "|=> q_o == $past(q_o) + 1'b1);", "|=> q_o == $past(q_o) + 2'd2);")
-    rc, report = prove(ctr, (2,))
-    assert status(report, 'conformance', 2) == PROVEN
-    assert status(report, 'composition', 2) == FAILED
-    assert 'i_dut.counts' in detail(report, 'composition', 2)
-    assert_not_accepted(rc, report)
-
-
-@pytest.mark.jasper_only
 def test_bounded_result_is_not_proven(ctr):
     # The spec differs from the DUT only once the count reaches 2**31, which no engine
     # reaches in time; nor can the difference be proven absent. The result is never PROVEN.
@@ -157,7 +144,7 @@ def test_bounded_result_is_not_proven(ctr):
     assert_not_accepted(rc, report)
 
 
-def test_only_proven_targets_prove_a_model():
+def test_only_proven_targets_prove_a_harness():
     # Bounded proofs, abstraction counterexamples and anything else Jasper did not decide
     # are UNKNOWN, never PROVEN or FAILED.
     for jg, expected in [('proven', PROVEN), ('cex', FAILED), ('undetermined', UNKNOWN),
@@ -172,7 +159,7 @@ def test_only_proven_targets_prove_a_model():
         assert jasper.verdict(session, 'm', cover=True)['status'] == expected, jg
 
 
-def test_model_that_did_not_finish_proves_nothing():
+def test_harness_that_did_not_finish_proves_nothing():
     for records in ([], [['begin', 'm']], [['begin', 'm'], ['targets', 'm', '2'],
                                            ['status', 'm', 'top.p', 'proven'], ['end', 'm']],
                     [['begin', 'm'], ['error', 'm', 'ERROR (X)'], ['end', 'm']]):
@@ -180,7 +167,7 @@ def test_model_that_did_not_finish_proves_nothing():
         assert jasper.verdict(session, 'm')['status'] == ERROR
     session = jasper.Session(None, 'log', [], '')
     assert jasper.verdict(session, 'm')['status'] == TIMEOUT
-    # A model that should have one target but has none proves nothing either.
+    # A harness that should have one target but has none proves nothing either.
     session = jasper.Session(0, 'log', [['begin', 'm'], ['targets', 'm', '0'], ['end', 'm']], '')
     assert jasper.verdict(session, 'm', expected=1)['status'] == ERROR
 

@@ -6,12 +6,12 @@
 The tests run pulp-formal on the fixture IPs in fixtures/, with the backend of `--backend`
 (default: $PULP_FORMAL_BACKEND, or yosys) and the commands pulp-formal takes by default:
 $YOSYS and $SBY, or yosys and sby, and $JASPER, or jg. fixtures/lzc has a single IP;
-fixtures/pick has an IP and another one that instantiates it, for composition; fixtures/counter
+fixtures/pick has an IP and another one that instantiates it, for composite specs; fixtures/counter
 has a sequential IP, which only the Jasper backend supports. The fixtures have no Lean proofs,
-so with `--backend lean` the tests that run pulp-formal on them are skipped.
+so with `--backend sv2lean` the tests that run pulp-formal on them are skipped.
 
 Tests marked `yosys_only` check the Yosys backend itself, and are skipped with any other;
-tests marked `jasper_only` and `lean_only` likewise.
+tests marked `jasper_only` and `sv2lean_only` likewise.
 """
 
 import contextlib
@@ -27,7 +27,7 @@ import yaml
 from pulp_formal import cli
 
 FIXTURES = Path(__file__).resolve().parent / 'fixtures'
-BACKENDS = ('yosys', 'jasper', 'lean')
+BACKENDS = ('yosys', 'jasper', 'sv2lean')
 
 
 def pytest_addoption(parser):
@@ -39,7 +39,7 @@ def pytest_addoption(parser):
 def pytest_configure(config):
     config.addinivalue_line('markers', 'yosys_only: checks the Yosys backend itself')
     config.addinivalue_line('markers', 'jasper_only: checks the Jasper backend itself')
-    config.addinivalue_line('markers', 'lean_only: checks the Lean backend itself')
+    config.addinivalue_line('markers', 'sv2lean_only: checks the sv2lean backend itself')
 
 
 def pytest_collection_modifyitems(config, items):
@@ -53,7 +53,7 @@ def pytest_collection_modifyitems(config, items):
 @pytest.fixture
 def backend(request):
     name = request.config.getoption('--backend')
-    if name == 'lean':
+    if name == 'sv2lean':
         pytest.skip('the fixtures have no Lean proofs')
     return name
 

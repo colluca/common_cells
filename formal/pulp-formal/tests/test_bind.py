@@ -12,8 +12,8 @@ from pulp_formal import bind, slang
 
 def test_bind_statements():
     text = bind.source([
-        bind.Binding('child', 'child_spec', 'properties', ('N',), ('a_i',), (('data_t', 'a_i'),)),
-        bind.Binding('leaf', 'leaf_spec', 'executable', (), ('a_i', 'b_i')),
+        bind.Binding('child', 'child_spec', ('N',), ('a_i',), (('data_t', 'a_i'),)),
+        bind.Binding('leaf', 'leaf_spec', (), ('a_i', 'b_i')),
     ])
     assert text.splitlines()[1:] == [
         'bind child child_spec #(.N(N), .data_t(type(a_i))) i_pf_spec (.a_i(a_i));',
@@ -30,14 +30,6 @@ def test_type_parameter_is_forwarded_as_the_type_of_a_port():
     # A type parameter that no port is declared with cannot be forwarded.
     with pytest.raises(bind.BindError, match='no port of type data_t'):
         bind.typed_port(spec, 'data_t', ['a_i', 'd_i'])
-
-
-def test_kind_of_a_bound_spec():
-    # A property spec may have care masks of the outputs of the instance, its inputs.
-    assert bind.kind(('a_i', 'z_o'), []) == 'properties'
-    assert bind.kind(('a_i', 'z_o'), ['z_o_care']) == 'properties'
-    assert bind.kind(('a_i',), ['z_o']) == 'executable'
-    assert bind.kind(('a_i',), ['z_o', 'z_o_care']) == 'executable'
 
 
 def test_sources_of_a_file_list(tmp_path):

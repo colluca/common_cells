@@ -13,10 +13,11 @@ in the DUT is an obligation. Only properties that a single-step proof checks sou
 import pytest
 
 from conftest import all_equal
-from pulp_formal.report import ERROR, FAILED, MISSING, PROVEN, UNSUPPORTED, VERIFIED
+from pulp_formal.report import (ERROR, FAILED, MISSING, PROVEN, UNSUPPORTED,
+                                VERIFIED_FOR_DECLARED_CONFIGURATIONS)
 
 SPEC = 'spec/fixture_lzc_spec.sv'
-PROPS = 'spec/fixture_lzc_props.sv'
+PREDICATE = 'spec/fixture_lzc_predicate.sv'
 DUT = 'rtl/fixture_lzc.sv'
 NONZERO = "  always_comb nonzero: assume (in_i != '0);"
 
@@ -34,7 +35,7 @@ def detail(report, obligation, width):
 
 def assert_not_accepted(rc, report):
     assert rc != 0
-    assert report['claim'] != VERIFIED
+    assert report['claim'] != VERIFIED_FOR_DECLARED_CONFIGURATIONS
 
 
 # The domain restricts every proof -------------------------------------------------------
@@ -59,11 +60,11 @@ def test_spec_may_be_undefined_outside_its_domain(fx):
 
 def test_property_spec_needs_to_be_complete_on_its_domain_only(fx):
     # cnt_o is left free for an all-zero input, which the domain excludes.
-    fx.mutate(PROPS, "((in_i == '0) ? (cnt_o == '0) : first_one)",
+    fx.mutate(PREDICATE, "((in_i == '0) ? (cnt_o == '0) : first_one)",
               "((in_i == '0) ? 1'b1 : first_one)")
-    add(fx, PROPS, NONZERO)
-    fx.edit_scope(lambda s: s.update(spec_kind='properties'))
-    rc, report = fx.prove(widths='2,3', spec='fixture_lzc_props')
+    add(fx, PREDICATE, NONZERO)
+    fx.edit_scope(lambda s: s.update(spec_kind='predicate'))
+    rc, report = fx.prove(widths='2,3', spec='fixture_lzc_predicate')
     for ob in ('spec.domain', 'spec.uniqueness', 'spec.totality', 'conformance'):
         assert all_equal(report, ob, (2, 3), PROVEN)
 
@@ -95,39 +96,33 @@ def test_domain_of_a_property_spec_on_outputs_fails(fx, inner):
     # An assumption on an output of the DUT would constrain the DUT, not its environment,
     # whether the spec states it or an instance inside it.
     if inner:
-        add(fx, PROPS, '  fixture_busy i_busy (.e_i(empty_o));')
-        (fx.root / PROPS).write_text((fx.root / PROPS).read_text() + '''
+        add(fx, PREDICATE, '  fixture_busy i_busy (.e_i(empty_o));')
+        (fx.root / PREDICATE).write_text((fx.root / PREDICATE).read_text() + '''
 module fixture_busy (input logic e_i);
   always_comb busy: assume (!e_i);
 endmodule
 ''')
     else:
-        add(fx, PROPS, '  always_comb busy: assume (!empty_o);')
-    fx.edit_scope(lambda s: s.update(spec_kind='properties'))
-    rc, report = fx.prove(widths='2', spec='fixture_lzc_props')
+        add(fx, PREDICATE, '  always_comb busy: assume (!empty_o);')
+    fx.edit_scope(lambda s: s.update(spec_kind='predicate'))
+    rc, report = fx.prove(widths='2', spec='fixture_lzc_predicate')
     assert all_equal(report, 'spec.domain', (2,), FAILED)
     assert 'output of the DUT' in detail(report, 'spec.domain', 2)
     assert all_equal(report, 'conformance', (2,), MISSING)
     assert_not_accepted(rc, report)
 
 
-# Assumptions in the DUT are obligations, those inside the spec its domain ---------------
+# The domain is that of the spec, with the assumptions of its instances --------------------
 
-def test_assumption_in_the_dut_is_an_obligation(fx):
+def test_assumption_in_the_dut_does_not_narrow_the_domain(fx):
+    # The DUT is wrong for an all-zero input only, which its own assumption excludes.
     add(fx, DUT, NONZERO)
     rc, report = fx.prove(widths='2')
-    # Conformance does not depend on it, and composition finds it violated.
-    assert all_equal(report, 'conformance', (2,), PROVEN)
-    assert all_equal(report, 'composition', (2,), FAILED)
-    assert 'i_dut.nonzero' in detail(report, 'composition', 2)
+    assert rc == 0 and all_equal(report, 'conformance', (2,), PROVEN)
+    fx.mutate(DUT, 'assign empty_o = ~|in_i;', "assign empty_o = 1'b0;")
+    rc, report = fx.prove(widths='2')
+    assert all_equal(report, 'conformance', (2,), FAILED)
     assert_not_accepted(rc, report)
-
-
-def test_assumption_in_the_dut_holds_in_the_domain_of_the_spec(fx):
-    add(fx, DUT, NONZERO)
-    add(fx, SPEC, NONZERO)
-    rc, report = fx.prove(widths='2')
-    assert all_equal(report, 'composition', (2,), PROVEN)
 
 
 def test_assumption_of_an_instance_inside_the_spec_is_part_of_its_domain(fx):
@@ -174,17 +169,16 @@ def test_initial_property_that_holds_is_accepted(fx, path):
     rc, report = fx.prove(widths='2')
     assert all_equal(report, 'fragment', (2,), PROVEN)
     assert rc == 0
-    assert report['claim'] == VERIFIED
+    assert report['claim'] == VERIFIED_FOR_DECLARED_CONFIGURATIONS
 
 
 @pytest.mark.yosys_only
-def test_initial_property_that_fails_fails_its_obligation(fx):
-    # A parameter check of the DUT is a property inside it, which composition proves.
-    add(fx, DUT, '  initial width_ok: assert (Width > 2);')
+def test_initial_property_that_fails_fails_conformance(fx):
+    add(fx, SPEC, '  initial width_ok: assert (Width > 2);')
     rc, report = fx.prove(widths='2,3')
     assert all_equal(report, 'fragment', (2, 3), PROVEN)
-    assert all_equal(report, 'composition', (2,), FAILED)
-    assert all_equal(report, 'composition', (3,), PROVEN)
+    assert all_equal(report, 'conformance', (2,), FAILED)
+    assert all_equal(report, 'conformance', (3,), PROVEN)
     assert_not_accepted(rc, report)
 
 

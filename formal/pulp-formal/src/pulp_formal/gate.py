@@ -11,30 +11,31 @@ failed run reports the missing obligations instead of dropping them.
 import concurrent.futures
 import dataclasses
 import functools
+import json
 from pathlib import Path
 
 from . import backends
-from . import bind, frontend, models, slang
+from . import bind, frontend, harnesses, slang
 from .report import ERROR, MISSING, PROVEN
 from .scope import config_dirname, config_id, configurations
+
+# The directory of the harnesses, next to those of the configurations, which share them.
+HARNESSES = 'harnesses'
 
 # The obligations decided on the design alone, then by the backend: the checks of the spec,
 # and the proofs, which run only once every check is proven.
 SPEC_CHECKS = ('spec.domain_determinism', 'spec.determinism', 'spec.domain')
 CHECK_OBLIGATIONS = ('interface', 'fragment') + SPEC_CHECKS
-PROOF_OBLIGATIONS = ('conformance', 'spec.uniqueness', 'composition')
+PROOF_OBLIGATIONS = ('conformance', 'spec.uniqueness')
 
-# The obligations of a configuration, by kind of spec. A property spec must also be complete:
+# The obligations of a configuration, by kind of spec. A predicate spec must also be complete:
 # it allows at most one output (uniqueness) and at least one output (totality) per input in
 # its domain. An RTL-as-spec DUT is its own spec: it has no interface to match and nothing to
-# be proven against, and is only checked to be a valid spec. On the domain of its spec, every
-# DUT must satisfy the assertions inside it and, unless it is its own spec, its assumptions
-# too (composition).
+# be proven against, and is only checked to be a valid spec.
 OBLIGATIONS = {
-    'executable': CHECK_OBLIGATIONS + ('conformance', 'composition'),
-    'properties': CHECK_OBLIGATIONS + ('spec.uniqueness', 'spec.totality',
-                                       'conformance', 'composition'),
-    'rtl': ('fragment',) + SPEC_CHECKS + ('composition',),
+    'executable': CHECK_OBLIGATIONS + ('conformance',),
+    'predicate': CHECK_OBLIGATIONS + ('spec.uniqueness', 'spec.totality', 'conformance'),
+    'rtl': ('fragment',) + SPEC_CHECKS,
 }
 
 
@@ -64,10 +65,10 @@ def _not_run(why):
     return {'status': MISSING, 'evidence': None, 'detail': 'not run: {}'.format(why)}
 
 
-def run_job(job):
-    """(results, coverage): {obligation: result} of one configuration, and what its proofs
-    cover, as the backend gives it (`Backend.prove`); None if no proof ran. The proofs count
-    only on a sound setup."""
+def run_job(job, generated):
+    """(results, coverage): {obligation: result} of one configuration, on the harnesses
+    `generated` (see `generate`), and what its proofs cover, as the backend gives it
+    (`Backend.prove`); None if no proof ran. The proofs count only on a sound setup."""
     job.workdir.mkdir(parents=True, exist_ok=True)
     coverage = None
     kind = job.scope['spec_kind']
@@ -102,12 +103,11 @@ def run_job(job):
                         for ob in spec_checks})
         else:
             proofs = [ob for ob in PROOF_OBLIGATIONS if ob in wanted]
-            if 'composition' in proofs and not frontend.inner_properties(job, design):
-                proofs.remove('composition')
-                res['composition'] = {'status': PROVEN, 'evidence': None,
-                                      'detail': 'nothing to prove: no property inside the DUT'}
-            proved, coverage = _prove(job, design, spec_checks, proofs)
+            proved, coverage = _prove(job, design, generated, spec_checks, proofs)
             res.update(proved)
+            if bindings:
+                res['spec.domain']['detail'] += '; the domain includes those of {}'.format(
+                    ', '.join(map(str, bindings)))
     blocking = [ob for ob in checked if res[ob]['status'] != PROVEN]
     if blocking:
         for ob in wanted:
@@ -116,27 +116,55 @@ def run_job(job):
         return res, coverage
     if 'spec.totality' in wanted:
         res['spec.totality'] = totality(res['conformance'])
-    if 'composition' in wanted:
-        res['composition']['detail'] += '; specs bound: {}'.format(
-            ', '.join(map(str, bindings)) or 'none, as no submodule of the DUT has a spec')
     return res, coverage
 
 
-def _prove(job, design, checks, proofs):
-    """({obligation: result}, coverage) of the obligations `checks` and `proofs`, from the
-    results of their models on the backend of `job`."""
-    res, built = {}, {}
-    for ob in checks + proofs:
+def generate(scope, sources, root):
+    """{obligation: Harness} of the obligations of `scope` that a harness decides, each written to
+    <root>/<obligation>: its top module to `top.sv`, and its roles, in the order they are applied,
+    to `roles.json`. The configurations of a run share them, so this runs once, before any of
+    them. A harness that cannot be built is replaced by the error, which each configuration that
+    needs the harness reports. `sources` is that of `Job`."""
+    out = {}
+    for ob in OBLIGATIONS[scope['spec_kind']]:
+        if ob not in harnesses.OBLIGATIONS:
+            continue
         try:
-            built[ob] = models.build(job, design, models.OBLIGATIONS[ob])
-        except models.ModelError as e:
-            res[ob] = {'status': ERROR, 'evidence': None, 'detail': 'no model: {}'.format(e)}
+            modules, packages = sources()
+            harness = harnesses.build(scope, frontend.declarations(scope, modules), packages,
+                                      harnesses.OBLIGATIONS[ob])
+        except (frontend.ElaborationError, harnesses.HarnessError) as e:
+            out[ob] = e
+            continue
+        wd = root / ob
+        wd.mkdir(parents=True, exist_ok=True)
+        harness.path = wd / 'top.sv'
+        harness.path.write_text(harness.top())
+        (wd / 'roles.json').write_text(json.dumps(
+            [dataclasses.asdict(r) for r in harness.roles], indent=2) + '\n')
+        out[ob] = harness
+    return out
+
+
+def _prove(job, design, generated, checks, proofs):
+    """({obligation: result}, coverage) of the obligations `checks` and `proofs`, from the
+    results of their harnesses, in `generated`, on the backend of `job`."""
+    res, todo = {}, {}
+    for ob in checks + proofs:
+        if isinstance(generated[ob], Exception):
+            res[ob] = {'status': ERROR, 'evidence': None,
+                       'detail': 'no harness: {}'.format(generated[ob])}
+        elif ob == 'conformance' and job.scope['spec_kind'] == 'predicate' and not any(
+                p.flavor == 'assert' for p in design.spec.properties):
+            res[ob] = {'status': ERROR, 'evidence': None, 'detail': 'the spec states no assertion'}
+        else:
+            todo[ob] = generated[ob]
     results, coverage = backends.get(job.backend).prove(
-        job, design, [built[ob] for ob in checks if ob in built],
-        [built[ob] for ob in proofs if ob in built])
+        job, design, [todo[ob] for ob in checks if ob in todo],
+        [todo[ob] for ob in proofs if ob in todo])
     res.update({ob: results.get(m.name, {'status': ERROR, 'evidence': None,
-                                         'detail': 'model {} has no result'.format(m.name)})
-                for ob, m in built.items()})
+                                         'detail': 'harness {} has no result'.format(m.name)})
+                for ob, m in todo.items()})
     return res, coverage
 
 
@@ -177,8 +205,9 @@ def run_obligations(scope, builddir, jobs, **job_options):
         configs = list(configurations(scope))
         ids = [config_id(cfg) for cfg in configs]
         todo = [job(cfg, builddir / config_dirname(cfg), backends.CONCRETE) for cfg in configs]
+    generated = generate(scope, sources, builddir / HARNESSES)
     with concurrent.futures.ThreadPoolExecutor(max_workers=jobs) as pool:
-        results = list(pool.map(run_job, todo))
+        results = list(pool.map(lambda j: run_job(j, generated), todo))
     obligations = []
     for cid, (res, _) in zip(ids, results):
         for ob in OBLIGATIONS[scope['spec_kind']]:

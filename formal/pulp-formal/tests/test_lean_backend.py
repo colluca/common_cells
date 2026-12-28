@@ -1,10 +1,10 @@
 # Copyright 2026 ETH Zurich and University of Bologna.
 # Solderpad Hardware License, Version 0.51, see LICENSE for details.
 # SPDX-License-Identifier: SHL-0.51
-"""End-to-end tests of the `lean` backend on `cc_binary_to_gray`, with its free parameter.
+"""End-to-end tests of the `sv2lean` backend on `cc_binary_to_gray`, with its free parameter.
 
-They run `pulp-formal prepare` and `prove --backend lean` on a copy of the IP's RTL, canonical
-spec, scope and checked-in proofs. They are `lean_only`: they need sv2lean (installed next to
+They run `pulp-formal prepare` and `prove --backend sv2lean` on a copy of the IP's RTL, canonical
+spec, scope and checked-in proofs. They are `sv2lean_only`: they need sv2lean (installed next to
 pulp-formal), Lake and sv2lean's built Lean package."""
 
 import shutil
@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pytest
 
-from pulp_formal.report import UNVERIFIED, VERIFIED_DOMAIN
+from pulp_formal.report import UNVERIFIED, VERIFIED
 
 from conftest import FixtureRun
 from test_lean_admission import lake
@@ -22,7 +22,7 @@ REPO = Path(__file__).resolve().parents[3]
 SV2LEAN = shutil.which('sv2lean') or str(Path(sys.executable).parent / 'sv2lean')
 
 OBLIGATIONS = ('interface', 'fragment', 'spec.domain_determinism', 'spec.determinism',
-               'spec.domain', 'conformance', 'composition')
+               'spec.domain', 'conformance')
 
 
 class Run(FixtureRun):
@@ -41,20 +41,20 @@ class Run(FixtureRun):
         self.flist.write_text('cc_binary_to_gray.sv\ncc_binary_to_gray_spec.sv\n')
         self.builddir = tmp_path / 'build'
         self.dut = 'cc_binary_to_gray'
-        self.backend = 'lean'
+        self.backend = 'sv2lean'
 
     def lean(self, cmd):
-        """Run `prepare`, or `prove --backend lean`."""
+        """Run `prepare`, or `prove --backend sv2lean`."""
         return self.run(cmd, self.dut, '--scope', self.scope, '--flist', self.flist,
                         '--builddir', self.builddir, '--sv2lean', SV2LEAN, '--lake', lake(),
-                        *(['--backend', 'lean'] if cmd == 'prove' else []))
+                        *(['--backend', 'sv2lean'] if cmd == 'prove' else []))
 
 
 def statuses(report):
     return {o['obligation']: o['status'] for o in report['obligations'] if 'obligation' in o}
 
 
-@pytest.mark.lean_only
+@pytest.mark.sv2lean_only
 def test_prepare_writes_propositions_and_a_scaffold(tmp_path):
     run = Run(tmp_path)
     rc, out = run.lean('prepare')
@@ -67,18 +67,20 @@ def test_prepare_writes_propositions_and_a_scaffold(tmp_path):
         assert 'theorem {0} : Propositions.{0} := by'.format(t) in scaffold
     assert scaffold.count('\n  sorry\n') == 5
     assert not (free / 'PREPARE.md').exists()
+    harness = run.builddir / 'cc_binary_to_gray' / 'harnesses' / 'conformance' / 'top.sv'
+    assert 'module pf_conformance' in harness.read_text()
     # prepare proves nothing: its report does not replace that of prove.
     assert (run.builddir / 'cc_binary_to_gray' / 'prepare_report.json').is_file()
     assert not (run.builddir / 'cc_binary_to_gray' / 'report.json').exists()
 
 
-@pytest.mark.lean_only
+@pytest.mark.sv2lean_only
 def test_checked_in_proofs_are_accepted_for_every_legal_width(tmp_path):
     run = Run(tmp_path)
     rc, out = run.lean('prove')
     assert rc == 0, out
     report = run.report()
-    assert report['claim'] == VERIFIED_DOMAIN
+    assert report['claim'] == VERIFIED
     assert statuses(report) == {ob: 'PROVEN' for ob in OBLIGATIONS}
     assert report['coverage']['parameters'] == {'Width': {'binding': 'free',
                                                           'sv_type': 'int unsigned'}}
@@ -92,7 +94,7 @@ def test_checked_in_proofs_are_accepted_for_every_legal_width(tmp_path):
     assert {o.get('config') for o in report['obligations']} - {None} == {'free'}
 
 
-@pytest.mark.lean_only
+@pytest.mark.sv2lean_only
 def test_a_wrong_rtl_bit_is_not_accepted_while_the_spec_is_unchanged(tmp_path):
     run = Run(tmp_path)
     run.mutate('cc_binary_to_gray.sv', 'assign z_o   = a_i ^ a_ext[Width:1];',
@@ -104,7 +106,7 @@ def test_a_wrong_rtl_bit_is_not_accepted_while_the_spec_is_unchanged(tmp_path):
     assert statuses(report)['conformance'] != 'PROVEN'
 
 
-@pytest.mark.lean_only
+@pytest.mark.sv2lean_only
 def test_a_changed_legality_invalidates_the_proofs(tmp_path):
     """The propositions are regenerated from the spec on every run: a proof of the old ones does
     not prove the new ones."""
@@ -115,7 +117,7 @@ def test_a_changed_legality_invalidates_the_proofs(tmp_path):
     assert run.report()['claim'] == UNVERIFIED
 
 
-@pytest.mark.lean_only
+@pytest.mark.sv2lean_only
 def test_the_scaffold_and_a_missing_proof_are_not_accepted(tmp_path):
     run = Run(tmp_path)
     assert run.lean('prepare')[0] == 0
@@ -131,10 +133,10 @@ def test_the_scaffold_and_a_missing_proof_are_not_accepted(tmp_path):
     assert statuses(run.report())['conformance'] == 'MISSING'
 
 
-@pytest.mark.lean_only
+@pytest.mark.sv2lean_only
 def test_a_sequential_ip_is_skipped(tmp_path):
-    run = FixtureRun(tmp_path, 'counter', 'fixture_counter', 'lean')
+    run = FixtureRun(tmp_path, 'counter', 'fixture_counter', 'sv2lean')
     rc, out = run.run('prove', run.dut, '--scope', run.scope, '--flist', run.flist,
-                      '--builddir', run.builddir, '--backend', 'lean', '--sv2lean', SV2LEAN)
+                      '--builddir', run.builddir, '--backend', 'sv2lean', '--sv2lean', SV2LEAN)
     assert rc == 0
-    assert 'skipped: the lean backend does not check sequential IPs' in out
+    assert 'skipped: the sv2lean backend does not check sequential IPs' in out

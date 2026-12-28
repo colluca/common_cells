@@ -19,8 +19,9 @@ from pathlib import Path
 from . import slang
 from .gate import OBLIGATIONS
 from .backends import FREE
-from .report import (ERROR, FAILED, MISSING, PARTIAL, PROVEN, RTL_AS_SPEC, RTL_AS_SPEC_DOMAIN,
-                     TIMEOUT, UNKNOWN, UNSUPPORTED, UNVERIFIED, VERIFIED, VERIFIED_DOMAIN)
+from .report import (ERROR, FAILED, MISSING, PARTIALLY_VERIFIED, PROVEN, RTL_AS_SPEC,
+                     RTL_AS_SPEC_FOR_DECLARED_CONFIGURATIONS, TIMEOUT, UNKNOWN, UNSUPPORTED,
+                     UNVERIFIED, VERIFIED, VERIFIED_FOR_DECLARED_CONFIGURATIONS)
 from .scope import ScopeError, parse_scope
 
 # Files of the sources that hold no IP.
@@ -29,20 +30,21 @@ NOT_IPS = ('_pkg', '_intf')
 # The state of an IP: the claim of its report, or why it has none.
 NO_SPEC = 'no spec'
 NO_REPORT = 'no report'
-# A report of the `lean` backend claims its IP for every legal value of the parameters.
+# Without a qualifier, the claim holds for every legal value of the parameters (the `sv2lean`
+# backend).
 STATES = {
-    VERIFIED_DOMAIN: 'verified for all parameters',
     VERIFIED: 'verified',
-    RTL_AS_SPEC_DOMAIN: 'rtl as spec for all parameters',
+    VERIFIED_FOR_DECLARED_CONFIGURATIONS: 'verified for declared configurations',
     RTL_AS_SPEC: 'rtl as spec',
-    PARTIAL: 'partial',
+    RTL_AS_SPEC_FOR_DECLARED_CONFIGURATIONS: 'rtl as spec for declared configurations',
+    PARTIALLY_VERIFIED: 'partial',
     UNVERIFIED: 'unverified'
 }
-VERIFIED_STATES = (STATES[VERIFIED_DOMAIN], STATES[VERIFIED])
+VERIFIED_STATES = (STATES[VERIFIED], STATES[VERIFIED_FOR_DECLARED_CONFIGURATIONS])
 STATE_ORDER = tuple(STATES.values()) + (NO_REPORT, NO_SPEC)
 
-# Every obligation, in gate order: a property spec has them all.
-COLUMNS = OBLIGATIONS['properties']
+# Every obligation, in gate order: a predicate spec has them all.
+COLUMNS = OBLIGATIONS['predicate']
 # Not-proven statuses, the worst first. A status not listed here is worse than all of them.
 SEVERITY = (FAILED, ERROR, TIMEOUT, UNKNOWN, UNSUPPORTED, MISSING)
 # A cell of an obligation that does not apply.

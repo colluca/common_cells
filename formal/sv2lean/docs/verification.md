@@ -6,19 +6,19 @@ them to verify a design: what you write, what sv2lean states from it, and what i
 sv2lean states what to prove, but it does not prove anything, and a translation is not a
 verification result. You write three things:
 
-1. A *model*: a top module, in SV, that instantiates the design (and its spec, if any) and
+1. A *harness*: a top module, in SV, that instantiates the design (and its spec, if any) and
    states the properties to check as SV assertions, assumptions and covers.
-2. An *objective* for the model, in a JSON file: which module is the top, its kind (prove,
+2. An *objective* for the harness, in a JSON file: which module is the top, its kind (prove,
    cover or witness), and how to treat the properties inside its instances.
 3. A Lean proof of the proposition that sv2lean emits for the objective.
 
 [pulp-formal](../../pulp-formal/README.md)
-generates the models and objectives of its obligations and admits the proofs. This page
+generates the harnesses and objectives of its obligations and admits the proofs. This page
 describes the generic mechanism underneath, which knows nothing about specific obligations.
 
-## Models
+## Harnesses
 
-A model is ordinary SV, read with the other sources (`--file` or the command file). Its
+A harness is ordinary SV, read with the other sources (`--file` or the command file). Its
 properties are of three kinds:
 
 - `assume`: a hypothesis. An assumption that reads only parameters (in an `initial` block)
@@ -28,12 +28,12 @@ properties are of three kinds:
 
 The properties of every module it instantiates count too, with their instance path: the
 assumption `legal_width` of the instance `i_spec` is `i_spec.legal_width`. This is what makes
-the design and its spec usable unchanged inside a model, and what [roles](#roles) adjust.
+the design and its spec usable unchanged inside a harness, and what [roles](#roles) adjust.
 
 ## The objectives file
 
 `--objectives` takes a JSON file that holds a list of objectives, at most one of each kind per
-model. Its structure is given by the JSON schema
+harness. Its structure is given by the JSON schema
 [`objectives.schema.json`](../src/sv2lean/objectives.schema.json), which sv2lean checks the file
 against before translating anything:
 
@@ -49,7 +49,7 @@ against before translating anything:
 
 | Key     | Required | Value                                                                           |
 |---------|----------|---------------------------------------------------------------------------------|
-| `top`   | yes      | The name of the model's top module. It is translated: `--objectives` takes the place of `--top`, which cannot be given with it. |
+| `top`   | yes      | The name of the harness's top module. It is translated: `--objectives` takes the place of `--top`, which cannot be given with it. |
 | `kind`  | yes      | `prove`, `cover` or `witness`.                                                  |
 | `roles` | no       | A list of [roles](#roles), applied in order. Default: none.                     |
 
@@ -57,7 +57,7 @@ A file that does not match the schema (an unknown key, a missing or unknown `kin
 malformed role, ...) is an input error, and so are two objectives of the same kind on the same
 top, which the schema cannot express. Two more rules depend on the kind:
 
-- a `prove` objective must have no `cover` in its model;
+- a `prove` objective must have no `cover` in its harness;
 - a `cover` or `witness` objective needs at least one `cover` in the top module itself (not in
   an instance), evaluated in a step (not in an `initial` block).
 
@@ -86,7 +86,7 @@ parameters `p`, of their declared SV types:
 
 `i` are the inputs of the top and `c` its [choices](translation.md#procedural-code-and-choices), so
 a property must hold whatever value an undefined signal takes. `wf` is the
-[well-formedness](translation.md#well-formedness) of the model and of every instance in it: every
+[well-formedness](translation.md#well-formedness) of the harness and of every instance in it: every
 objective proves that the translation is faithful for the legal parameters. Since it proves `wf`
 under `SA` only, an out-of-range read in the condition of an assumption in `SA` would make the
 parameter values it reaches excluded rather than flagged. None can occur in the
@@ -104,7 +104,7 @@ the same lists, under `objectives`, with the kind and the Lean name of each obje
 ## Roles
 
 A property inside an instance does not always keep its meaning in the objective. Suppose a
-model `equiv` instantiates a design `i_dut` next to its spec `i_spec`, and asserts that their outputs
+harness `equiv` instantiates a design `i_dut` next to its spec `i_spec`, and asserts that their outputs
 are equal. The spec's assumptions say which inputs matter, so they stay hypotheses. But to
 check only the equivalence, the design's own properties should be left out. Proving instead
 that the design is used correctly (e.g., by its parent in a hierarchical design) would turn its assumptions into assertions.
@@ -134,7 +134,7 @@ end
 
 ### Equivalence with a spec
 
-The model `equiv` feeds the same input to the design and the spec, and asserts that their
+The harness `equiv` feeds the same input to the design and the spec, and asserts that their
 outputs are equal:
 
 ```sv
@@ -163,7 +163,7 @@ under the spec's assumptions:
 sv2lean emits, in `Gen/equiv.lean`:
 
 ```lean
-/-- The prove objective of the model `equiv`, from its roles:
+/-- The prove objective of the harness `equiv`, from its roles:
 - remove assert in `i_dut`
 - remove assume in `i_dut`
 
@@ -187,7 +187,7 @@ conclusion for every input.
 ### Some input is legal
 
 An equivalence holds trivially if no input meets the assumptions. A cover objective rules this
-out. The model `domain` instantiates the spec alone and covers `1'b1`, which holds as soon as
+out. The harness `domain` instantiates the spec alone and covers `1'b1`, which holds as soon as
 the assumptions do:
 
 ```sv
@@ -221,7 +221,7 @@ def cover_objective : Prop :=
 ### Some parameter value is legal
 
 Both objectives above hold trivially if no value of `Width` meets `legal_width`. A witness
-objective on the same model rules this out:
+objective on the same harness rules this out:
 
 ```json
 {"top": "domain", "kind": "witness", "roles": [
@@ -273,7 +273,7 @@ module quad #(
 endmodule
 ```
 
-Here `quad` is itself the model. The objective turns the assumptions of both instances into
+Here `quad` is itself the harness. The objective turns the assumptions of both instances into
 assertions, and keeps those of `quad`, the parent, as hypotheses. A single role on `''` would
 not do, since it would turn the parent's assumptions into assertions too:
 
@@ -305,8 +305,8 @@ also proves `doubled` in both. If they are proven on `double` on its own, two mo
 
 ### Two copies of a spec
 
-A model may instantiate the same module twice. To check that a spec's outputs do not depend on
-its undefined bits, a model can instantiate two copies, `i_a` and `i_b`, on the same inputs,
+A harness may instantiate the same module twice. To check that a spec's outputs do not depend on
+its undefined bits, a harness can instantiate two copies, `i_a` and `i_b`, on the same inputs,
 and assert that their outputs are equal. The assertions of a copy are not to be proven here,
 but they restrict its outputs, so they become assumptions:
 
@@ -342,7 +342,7 @@ such a module proves exactly the propositions it expects.
 
 ## Limits
 
-- A model must be combinational: sv2lean refuses an objective whose top is sequential.
+- A harness must be combinational: sv2lean refuses an objective whose top is sequential.
 - A requirement that an instance's assumptions read no signal of the top (`independent`) is
   refused.
-- Concurrent properties are not translated: sv2lean refuses an objective whose model holds one.
+- Concurrent properties are not translated: sv2lean refuses an objective whose harness holds one.

@@ -15,16 +15,16 @@ import pytest
 
 from conftest import all_equal, statuses
 from pulp_formal import frontend
-from pulp_formal.report import ERROR, FAILED, MISSING, PROVEN, VERIFIED
+from pulp_formal.report import ERROR, FAILED, MISSING, PROVEN, VERIFIED_FOR_DECLARED_CONFIGURATIONS
 
 ALL_WIDTHS = range(1, 9)
 OBLIGATIONS = ('interface', 'fragment', 'spec.domain_determinism', 'spec.determinism',
-               'spec.domain', 'conformance', 'composition')
+               'spec.domain', 'conformance')
 
 
 def assert_not_accepted(rc, report):
     assert rc != 0
-    assert report['claim'] != VERIFIED
+    assert report['claim'] != VERIFIED_FOR_DECLARED_CONFIGURATIONS
 
 
 # Positive control -----------------------------------------------------------------------
@@ -34,7 +34,7 @@ def test_correct_design_is_proven(fx):
     assert rc == 0
     for ob in OBLIGATIONS:
         assert all_equal(report, ob, ALL_WIDTHS, PROVEN)
-    assert report['claim'] == VERIFIED
+    assert report['claim'] == VERIFIED_FOR_DECLARED_CONFIGURATIONS
     assert report['domain']['parameters'] == {'Width': {'range': [1, 8]}, 'Leading': [0, 1]}
 
 
@@ -42,7 +42,7 @@ def test_scope_without_parameters_proves_the_default_configuration(fx):
     fx.edit_scope(lambda s: s.pop('parameters'))
     rc, report = fx.prove()
     assert rc == 0
-    assert report['claim'] == VERIFIED
+    assert report['claim'] == VERIFIED_FOR_DECLARED_CONFIGURATIONS
     assert report['domain']['declared_configurations'] == 1
     assert report['domain']['proven_configurations'] == ['default']
     assert {o['id'] for o in report['obligations'] if o.get('config')} == {
@@ -93,6 +93,16 @@ def test_results_of_an_earlier_run_are_not_reused(fx):
     assert_not_accepted(rc, report)
 
 
+def test_parameter_that_the_dut_does_not_declare_is_an_error(fx):
+    # slang ignores it, so the DUT would be proven at the default of the parameter meant.
+    fx.edit_scope(lambda s: s.update(parameters={'Widht': [2]}))
+    rc, report = fx.prove()
+    results = {o.get('obligation'): o for o in report['obligations']}
+    assert results['interface']['status'] == ERROR and 'Widht' in results['interface']['detail']
+    assert results['conformance']['status'] == MISSING
+    assert_not_accepted(rc, report)
+
+
 # Undeclared outputs ---------------------------------------------------------------------
 
 def add_extra_output(fx):
@@ -106,7 +116,7 @@ def test_extra_output_fails_interface(fx):
     add_extra_output(fx)
     rc, report = fx.prove(widths='2')
     assert all_equal(report, 'interface', (2,), FAILED)
-    # A spec port the DUT lacks has no type in a model: the spec is not checked either.
+    # A spec port the DUT lacks has no type in a harness: the spec is not checked either.
     assert all_equal(report, 'spec.determinism', (2,), MISSING)
     assert all_equal(report, 'conformance', (2,), MISSING)
     assert_not_accepted(rc, report)

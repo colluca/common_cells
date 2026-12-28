@@ -16,7 +16,7 @@
       "properties": {
         "top": {
           "$ref": "#/definitions/identifier",
-          "description": "The top module of the model the objective is stated on."
+          "description": "The top module of the harness the objective is stated on."
         },
         "kind": {
           "enum": ["prove", "cover", "witness"],
@@ -26,7 +26,7 @@
           "type": "array",
           "items": {"$ref": "#/definitions/role"},
           "default": [],
-          "description": "How to change the properties of the model before stating the objective, applied in order."
+          "description": "How to change the properties of the harness before stating the objective, applied in order."
         },
         "independent": {
           "description": "Not supported: that the assumptions do not depend on some signals. An objective that gives it (with a value other than null, false or empty) is refused, as this independence is not translated."

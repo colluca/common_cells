@@ -2,8 +2,8 @@
 // Solderpad Hardware License, Version 0.51, see LICENSE for details.
 // SPDX-License-Identifier: SHL-0.51
 
-// Executable spec of fixture_fifo: a queue, whose head is `data_o`. `data_o` is cared only
-// while the queue holds data. Domain: no push when full, no pop when empty.
+// Executable spec of fixture_fifo: a queue, whose head is `data_o`. `data_o` is unmasked
+// only while the queue holds data. Domain: no push when full, no pop when empty.
 module fixture_fifo_spec #(
   parameter int unsigned Depth     = 4,
   parameter int unsigned DataWidth = 8,

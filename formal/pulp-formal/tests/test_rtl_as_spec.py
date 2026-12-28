@@ -8,12 +8,12 @@ not even in part, and only an explicit `spec_kind: rtl` makes an IP its own spec
 """
 
 from conftest import all_equal
-from pulp_formal.report import (ERROR, FAILED, MISSING, PARTIAL, PROVEN, RTL_AS_SPEC,
-                                UNSUPPORTED, UNVERIFIED, VERIFIED)
+from pulp_formal.report import (ERROR, FAILED, MISSING, PARTIALLY_VERIFIED, PROVEN,
+                                RTL_AS_SPEC_FOR_DECLARED_CONFIGURATIONS, UNSUPPORTED, UNVERIFIED,
+                                VERIFIED_FOR_DECLARED_CONFIGURATIONS)
 
 ALL_WIDTHS = range(1, 9)
-OBLIGATIONS = ('fragment', 'spec.domain_determinism', 'spec.determinism', 'spec.domain',
-               'composition')
+OBLIGATIONS = ('fragment', 'spec.domain_determinism', 'spec.determinism', 'spec.domain')
 
 
 def prove(fx, widths=None, spec=None):
@@ -23,13 +23,14 @@ def prove(fx, widths=None, spec=None):
 
 def assert_not_accepted(rc, report):
     assert rc != 0
-    assert report['claim'] not in (VERIFIED, RTL_AS_SPEC)
+    assert report['claim'] not in (VERIFIED_FOR_DECLARED_CONFIGURATIONS,
+                                   RTL_AS_SPEC_FOR_DECLARED_CONFIGURATIONS)
 
 
 def test_valid_rtl_spec_is_accepted_but_not_verified(fx):
     rc, report = prove(fx)
     assert rc == 0
-    assert report['claim'] == RTL_AS_SPEC
+    assert report['claim'] == RTL_AS_SPEC_FOR_DECLARED_CONFIGURATIONS
     assert report['spec'] == {'module': 'fixture_lzc', 'kind': 'rtl'}
     for ob in OBLIGATIONS:
         assert all_equal(report, ob, ALL_WIDTHS, PROVEN)
@@ -44,6 +45,15 @@ def test_rtl_spec_with_undefined_output_is_not_even_partially_verified(fx):
     assert all_equal(report, 'spec.determinism', (2,), FAILED)
     # An executable spec would be PARTIALLY_VERIFIED here.
     assert report['claim'] == UNVERIFIED
+    assert_not_accepted(rc, report)
+
+
+def test_failing_assertion_does_not_hide_an_undefined_output(fx):
+    # The assertion is not part of the domain: the output is still undefined where it fails.
+    fx.mutate('rtl/fixture_lzc.sv', 'assign empty_o = ~|in_i;',
+              "assign empty_o = 1'bx;\n    always_comb never: assert (1'b0);")
+    rc, report = prove(fx, widths='2')
+    assert all_equal(report, 'spec.determinism', (2,), FAILED)
     assert_not_accepted(rc, report)
 
 
@@ -70,6 +80,6 @@ def test_missing_spec_does_not_make_the_rtl_its_own_spec(fx):
     assert report['spec'] == {'module': 'fixture_lzc_spec', 'kind': 'executable'}
     assert all_equal(report, 'interface', (2,), ERROR)
     assert all_equal(report, 'conformance', (2,), MISSING)
-    assert report['claim'] not in (PARTIAL, RTL_AS_SPEC)
+    assert report['claim'] not in (PARTIALLY_VERIFIED, RTL_AS_SPEC_FOR_DECLARED_CONFIGURATIONS)
     assert_not_accepted(rc, report)
 

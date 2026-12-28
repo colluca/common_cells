@@ -36,7 +36,7 @@ Each `cc_<ip>` has a directory `specs/cc_<ip>/` with these files:
 
 | File | Role |
 |---|---|
-| `specs/cc_<ip>/cc_<ip>_spec.sv` | Canonical spec: a simple model with the same ports as `cc_<ip>`, or assertions on its inputs and outputs. Its assumptions, if any, restrict the inputs it is specified for, and its care masks, if any, the output bits it specifies; see the [pulp-formal README](pulp-formal/README.md). Absent if the RTL is its own spec |
+| `specs/cc_<ip>/cc_<ip>_spec.sv` | Canonical spec: a simple model with the same ports as `cc_<ip>`, or assertions on its inputs and outputs. Its assumptions, if any, restrict the inputs it is specified for, and its care masks, if any, the output bits it specifies; see [Specifications](pulp-formal/docs/specs.md) in the pulp-formal docs. Absent if the RTL is its own spec |
 | `specs/cc_<ip>/scope.yaml` | What is checked: the kind of spec, the parameter values to prove and, for a sequential IP, its clock and reset.` |
 
 Where a separate spec would only restate the RTL, the RTL is its own spec (`spec_kind: rtl`
@@ -61,8 +61,7 @@ To add an IP, write its spec and scope, list the spec in the `formal` target of
 `Bender.yml`, and add the IP to `SPEC_IPS` in the `Makefile`. Write a separate spec only
 where it is a useful abstraction of the RTL, or where the RTL should be free to change
 while its behaviour does not; otherwise make the RTL its own spec. A separate spec may
-instantiate other separate specs, never RTL. The [pulp-formal README](pulp-formal/README.md)
-gives these rules in full; reviewers enforce them.
+instantiate other separate specs, never RTL. Reviewers enforce these rules.
 
 #### Reviewing changes to specs
 A proof shows that the RTL meets its spec, never that the spec is right. So the specs define what "correct" means, and a change to them

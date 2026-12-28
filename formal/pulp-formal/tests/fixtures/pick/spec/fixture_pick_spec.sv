@@ -2,7 +2,7 @@
 // Solderpad Hardware License, Version 0.51, see LICENSE for details.
 // SPDX-License-Identifier: SHL-0.51
 
-// Property spec of the fixture_pick test fixture, with an input domain.
+// Predicate spec of the fixture_pick test fixture, with an input domain.
 module fixture_pick_spec #(
   parameter int unsigned Width = 3
 ) (

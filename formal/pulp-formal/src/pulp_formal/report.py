@@ -21,21 +21,22 @@ ERROR = 'ERROR'              # invalid run or tool failure
 MISSING = 'MISSING'          # expected but not run
 
 # Overall claims, derived only by `Report.claim`.
-VERIFIED = 'VERIFIED_FOR_DECLARED_CONFIGURATIONS'
-PARTIAL = 'PARTIALLY_VERIFIED'
+# Every obligation is proven for every value of the public parameters, of their declared types,
+# that satisfies the parameter-only assumptions of the canonical spec. Only a free binding (the
+# `sv2lean` backend) can earn it.
+VERIFIED = 'VERIFIED'
+# Every obligation is proven, but only for the configurations that the scope declares.
+VERIFIED_FOR_DECLARED_CONFIGURATIONS = 'VERIFIED_FOR_DECLARED_CONFIGURATIONS'
+# The same two claims for an RTL-as-spec IP: its RTL is a valid spec. Nothing was proven against
+# it, so it is not "verified".
+RTL_AS_SPEC = 'RTL_AS_SPEC'
+RTL_AS_SPEC_FOR_DECLARED_CONFIGURATIONS = 'RTL_AS_SPEC_FOR_DECLARED_CONFIGURATIONS'
+PARTIALLY_VERIFIED = 'PARTIALLY_VERIFIED'
 UNVERIFIED = 'UNVERIFIED'
-# The claim of an RTL-as-spec IP whose obligations are all proven: its RTL is a valid spec
-# for every declared configuration. Nothing was proven against it, so it is not "verified".
-RTL_AS_SPEC = 'RTL_AS_SPEC_FOR_DECLARED_CONFIGURATIONS'
-
-# The claims of a free binding (the `lean` backend): every obligation is proven for every value
-# of the public parameters, of their declared types, that satisfies the parameter-only
-# assumptions of the canonical spec; not for the values of a grid.
-VERIFIED_DOMAIN = 'VERIFIED_FOR_DECLARED_PARAMETER_DOMAIN'
-RTL_AS_SPEC_DOMAIN = 'RTL_AS_SPEC_FOR_DECLARED_PARAMETER_DOMAIN'
 
 # The claims for which every declared obligation is proven.
-ACCEPTED = (VERIFIED, RTL_AS_SPEC, VERIFIED_DOMAIN, RTL_AS_SPEC_DOMAIN)
+ACCEPTED = (VERIFIED, VERIFIED_FOR_DECLARED_CONFIGURATIONS,
+            RTL_AS_SPEC, RTL_AS_SPEC_FOR_DECLARED_CONFIGURATIONS)
 
 
 class Report:
@@ -113,11 +114,12 @@ class Report:
         if self.free:
             if self.blockers:
                 return UNVERIFIED
-            return RTL_AS_SPEC_DOMAIN if self.rtl_as_spec else VERIFIED_DOMAIN
-        if not self.blockers:
             return RTL_AS_SPEC if self.rtl_as_spec else VERIFIED
+        if not self.blockers:
+            return (RTL_AS_SPEC_FOR_DECLARED_CONFIGURATIONS if self.rtl_as_spec
+                    else VERIFIED_FOR_DECLARED_CONFIGURATIONS)
         if self.scope_ok and self.proven_configurations and not self.rtl_as_spec:
-            return PARTIAL
+            return PARTIALLY_VERIFIED
         return UNVERIFIED
 
     @property

@@ -30,7 +30,7 @@ module fixture_counter #(
   assign q_o    = q_q;
   assign wrap_o = en_i && !clr_i && (q_q == '1);
 
-  // An assertion of the RTL, in full SVA, which composition proves.
+  // An assertion of the RTL, in full SVA, which no obligation depends on.
   counts: assert property (@(posedge clk_i) disable iff (!rst_ni)
                            (en_i && !clr_i) |=> q_o == $past(q_o) + 1'b1);
 

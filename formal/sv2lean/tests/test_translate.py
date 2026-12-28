@@ -186,7 +186,7 @@ def test_conformance_objective(tmp_path):
     assert obj['lean']['objective'] == 'Gen.pf_conformance.prove_objective'
     assert [a['label'] for a in obj['static_assumptions']] == ['legal_width']
     assert [a['label'] for a in obj['assertions']] == ['pf_equal_z_o']
-    # The choice of the spec instance is an input of the model, named by its path.
+    # The choice of the spec instance is an input of the harness, named by its path.
     [m] = [m for m in man['modules'] if m['name'] == 'pf_conformance']
     assert [c['lean'] for c in m['choices']] == ['i_spec__z_o']
 

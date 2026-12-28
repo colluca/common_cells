@@ -2,9 +2,9 @@
 // Solderpad Hardware License, Version 0.51, see LICENSE for details.
 // SPDX-License-Identifier: SHL-0.51
 
-// Property spec of the fixture_lzc test fixture: its assertions hold when `cnt_o` and
+// Predicate spec of the fixture_lzc test fixture: its assertions hold when `cnt_o` and
 // `empty_o` are the correct outputs for `in_i`.
-module fixture_lzc_props #(
+module fixture_lzc_predicate #(
   parameter int unsigned Width   = 4,
   parameter bit          Leading = 1'b0,
   localparam int unsigned CntWidth = fixture_pkg::cnt_width(Width)

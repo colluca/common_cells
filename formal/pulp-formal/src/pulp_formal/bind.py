@@ -1,16 +1,16 @@
 # Copyright 2026 ETH Zurich and University of Bologna.
 # Solderpad Hardware License, Version 0.51, see LICENSE for details.
 # SPDX-License-Identifier: SHL-0.51
-"""Which submodules of the DUT have specs, and the SystemVerilog `bind` statements that bind
-their specs to them.
+"""Which submodules of a spec have specs of their own, and the SystemVerilog `bind` statements
+that bind these to them, so that the domain of the spec includes those of its submodules.
 
 A module `X` has a spec if the file list lists a file named `X_spec.sv`, which declares the
-module `X_spec`. It is bound to every instance of `X` inside the DUT, and its parameters are
-forwarded from the instance by name. slang cannot forward a type parameter by name, so it is
-forwarded as the type of a port of the instance that the spec declares with it. A spec is
-connected to the instance on its inputs: for a property spec, every port of the instance, for
-an executable spec, the inputs of the instance only, as its outputs would drive the outputs of
-the instance: it contributes its assumptions, and not its outputs. Care masks are left open.
+module `X_spec`. It is bound to every instance of `X` inside the spec, or inside the DUT if that
+is its own spec, and its parameters are forwarded from the instance by name. slang cannot forward
+a type parameter by name, so it is forwarded as the type of a port of the instance that the spec
+declares with it. A spec is connected to the instance on its inputs: for a predicate spec, every
+port of the instance, for an executable spec, the inputs of the instance only, as its outputs
+would drive the outputs of the instance. Its outputs, and its care masks, are left open.
 
 The ports and parameters of the specs are taken from their AST (`frontend.py`).
 """
@@ -29,8 +29,7 @@ INSTANCE = 'i_pf_spec'
 
 
 class BindError(Exception):
-    """The specs of the submodules of the DUT cannot be bound to them: `status` is ERROR, or
-    UNSUPPORTED."""
+    """The specs of the submodules cannot be bound to them: `status` is ERROR, or UNSUPPORTED."""
 
     def __init__(self, message, status=ERROR):
         super().__init__(message)
@@ -39,16 +38,15 @@ class BindError(Exception):
 
 @dataclasses.dataclass(frozen=True)
 class Binding:
-    """The spec bound to every instance of a submodule of the DUT."""
+    """The spec bound to every instance of a submodule."""
     module: str
     spec: str
-    kind: str      # executable or properties
     params: tuple  # parameters of the spec, forwarded from the instance
     inputs: tuple  # input ports of the spec
     types: tuple = ()  # (type parameter of the spec, port whose type it is forwarded as)
 
     def __str__(self):
-        return '{} ({}) to {}'.format(self.spec, self.kind, self.module)
+        return '{} (bound to {})'.format(self.spec, self.module)
 
 
 def with_specs(job, modules):
@@ -59,8 +57,8 @@ def with_specs(job, modules):
 
 def free(job):
     """Write the bind statements of `job`, whose parameters are free, in its directory;
-    returns their path. There are none: the specs of the submodules of the DUT cannot be bound
-    with free parameters yet, and a DUT with such a submodule is refused."""
+    returns their path. There are none: the specs of submodules cannot be bound with free
+    parameters yet, and a spec with such a submodule is refused."""
     found = with_specs(job, frontend.declared_submodules(job))
     if found:
         raise BindError('the specs of the submodules {} cannot be bound with free parameters '
@@ -69,14 +67,14 @@ def free(job):
 
 
 def bindings(job, modules):
-    """The bindings of the specs of `modules`, the submodules of the DUT of `job`, for those
+    """The bindings of the specs of `modules`, the submodules of the spec of `job`, for those
     that have one."""
     dut = job.scope['dut']
     specs = [m + SPEC_SUFFIX for m in with_specs(job, modules)]
     if dut in modules and dut + SPEC_SUFFIX in specs:
         # A bind to the module of the DUT would bind the spec to the DUT itself too.
-        raise BindError('{} instantiates itself, so the spec of the instances inside it '
-                        'cannot be bound to them alone'.format(dut))
+        raise BindError('{0} is instantiated inside its own spec, so {0}_spec cannot be bound to '
+                        'that instance alone'.format(dut))
     found = []
     # A spec has the same ports, and parameter names, in every configuration.
     for spec in (frontend.read(job, specs, {}).instances if specs else []):
@@ -85,11 +83,11 @@ def bindings(job, modules):
             raise BindError('{} has ports that are neither inputs nor outputs'.format(
                 spec.definition))
         inputs = tuple(n for n, d in spec.ports.items() if d == 'In')
-        outputs = [n for n, d in spec.ports.items() if d == 'Out']
+        outputs = tuple(n for n, d in spec.ports.items() if d == 'Out')
         found.append(Binding(
-            spec.definition[:-len(SPEC_SUFFIX)], spec.definition, kind(inputs, outputs),
+            spec.definition[:-len(SPEC_SUFFIX)], spec.definition,
             tuple(p for p in spec.params if p not in spec.type_params), inputs,
-            tuple((t, typed_port(spec, t, list(inputs) + outputs)) for t in spec.type_params)))
+            tuple((t, typed_port(spec, t, inputs + outputs)) for t in spec.type_params)))
     return found
 
 
@@ -102,16 +100,9 @@ def typed_port(spec, param, ports):
     raise BindError('{} has no port of type {}, which forwards it'.format(spec.definition, param))
 
 
-def kind(inputs, outputs):
-    """The kind of a spec with these input and output ports: a property spec has no outputs
-    but care masks of its inputs."""
-    masks = {n + frontend.CARE for n in inputs}
-    return 'properties' if all(n in masks for n in outputs) else 'executable'
-
-
 def source(bindings):
     """The SystemVerilog source of the bind statements of `bindings`."""
-    lines = ['// Generated by pulp-formal: binds the specs of the submodules of the DUT.']
+    lines = ['// Generated by pulp-formal: binds the specs of the submodules of the spec.']
     for b in bindings:
         params = ', '.join(['.{0}({0})'.format(p) for p in b.params] +
                            ['.{}(type({}))'.format(t, p) for t, p in b.types])

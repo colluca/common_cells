@@ -10,13 +10,13 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 - `formal`: Add pulp-formal (`formal/pulp-formal`), a Python package with a fail-closed runner that checks an IP against a canonical spec, an executable model or a complete set of properties, and reports exactly what was proven. A spec may leave bits of an output unspecified with a care mask, an output `<out>_care`. `make -C formal spec_status` shows the status of every IP.
 - `cc_boxcar`, `cc_onehot`, `cc_popcount`, `cc_binary_to_gray`, `cc_ecc_encode`, `cc_stream_join_dynamic`: Add canonical executable specs (`formal/specs/cc_<ip>/`), checked by pulp-formal
 - `cc_stream_join`, `cc_stream_filter`: The RTL is the canonical spec (`formal/specs/cc_<ip>/`)
-- `cc_gray_to_binary`: Add a canonical property spec (`formal/specs/cc_gray_to_binary/`), the inverse of `cc_binary_to_gray`, checked by pulp-formal
+- `cc_gray_to_binary`: Add a canonical predicate spec (`formal/specs/cc_gray_to_binary/`), the inverse of `cc_binary_to_gray`, checked by pulp-formal
 - `cc_delta_counter`, `cc_counter`: Add the `RstVal` parameter, the count after reset or clear (default 0)
 - `cc_stream_fork`, `cc_stream_fork_dynamic`, `cc_credit_counter`, `cc_trip_counter`, `cc_max_counter`, `cc_stream_throttle`, `cc_serial_deglitch`, `cc_majority_vote_filter`, `cc_stream_downsizer`, `cc_stream_upsizer`, `cc_lfsr`, `cc_lfsr_8bit`, `cc_lfsr_16bit`, `cc_exp_backoff`, `cc_shift_register`, `cc_shift_register_gated`, `cc_stream_delay`, `cc_stream_arbiter`, `cc_cb_filter`, `cc_stream_fifo`, `cc_fall_through_register`, `cc_spill_register`, `cc_stream_register`: The RTL is the canonical spec (`formal/specs/cc_<ip>/`)
 - `cc_lfsr`: Add the `Implementation` parameter (`cc_pkg::lfsr_impl_e`), for the Fibonacci form of the LFSR (default: Galois), and the `Mask` parameter, for a feedback mask other than the precomputed one
 - `cc_plru_tree`: Add a canonical executable spec (`formal/specs/cc_plru_tree/`), checked by pulp-formal
 - `cc_rr_arb_tree`: Add a canonical executable spec (`formal/specs/cc_rr_arb_tree/`), checked by pulp-formal
-- `cc_fifo`, `cc_spill_register_flushable`: Add canonical executable specs (`formal/specs/cc_<ip>/`), queues whose data is cared only while they hold some, checked by pulp-formal
+- `cc_fifo`, `cc_spill_register_flushable`: Add canonical executable specs (`formal/specs/cc_<ip>/`), queues whose data is unmasked only while they hold some, checked by pulp-formal
 - `assertions.svh`: Add `ASSERT_INIT_MULTIPLE`, which checks in an `initial` block that one value is an integer multiple of another
 
 ### Changed

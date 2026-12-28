@@ -2,7 +2,7 @@
 
 sv2lean translates SystemVerilog modules into Lean programs and propositions to prove, with
 their parameters left free, so a proof covers every legal parameter value at once. It is the
-translator behind [pulp-formal](../pulp-formal/README.md)'s `lean` backend.
+translator behind [pulp-formal](../pulp-formal/README.md)'s `sv2lean` backend.
 
 Its documentation is in [`docs/`](docs). To build and browse it:
 

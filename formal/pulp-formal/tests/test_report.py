@@ -5,8 +5,9 @@
 
 import pytest
 
-from pulp_formal.report import (ERROR, FAILED, MISSING, PARTIAL, PROVEN, RTL_AS_SPEC,
-                                UNVERIFIED, VERIFIED, Report)
+from pulp_formal.report import (ERROR, FAILED, MISSING, PARTIALLY_VERIFIED, PROVEN,
+                                RTL_AS_SPEC_FOR_DECLARED_CONFIGURATIONS, UNVERIFIED,
+                                VERIFIED_FOR_DECLARED_CONFIGURATIONS, Report)
 
 
 def report(scope_status, obligations, kind=None):
@@ -19,20 +20,20 @@ def report(scope_status, obligations, kind=None):
 
 
 @pytest.mark.parametrize('scope_status, obligations, claim', [
-    (PROVEN, [('a', PROVEN), ('b', PROVEN)], VERIFIED),
-    (PROVEN, [('a', PROVEN), ('b', MISSING)], PARTIAL),
-    (PROVEN, [('a', PROVEN), ('b', FAILED)], PARTIAL),
+    (PROVEN, [('a', PROVEN), ('b', PROVEN)], VERIFIED_FOR_DECLARED_CONFIGURATIONS),
+    (PROVEN, [('a', PROVEN), ('b', MISSING)], PARTIALLY_VERIFIED),
+    (PROVEN, [('a', PROVEN), ('b', FAILED)], PARTIALLY_VERIFIED),
     (PROVEN, [('a', FAILED), ('b', MISSING)], UNVERIFIED),
     (ERROR, [('a', MISSING)], UNVERIFIED),
 ])
 def test_claim(scope_status, obligations, claim):
     r = report(scope_status, obligations)
     assert r.claim == claim
-    assert bool(r.blockers) == (claim != VERIFIED)
+    assert bool(r.blockers) == (claim != VERIFIED_FOR_DECLARED_CONFIGURATIONS)
 
 
 @pytest.mark.parametrize('scope_status, obligations, claim', [
-    (PROVEN, [('a', PROVEN), ('b', PROVEN)], RTL_AS_SPEC),
+    (PROVEN, [('a', PROVEN), ('b', PROVEN)], RTL_AS_SPEC_FOR_DECLARED_CONFIGURATIONS),
     # Never PARTIALLY_VERIFIED: nothing was verified.
     (PROVEN, [('a', PROVEN), ('b', MISSING)], UNVERIFIED),
     (PROVEN, [('a', PROVEN), ('b', FAILED)], UNVERIFIED),
@@ -41,7 +42,7 @@ def test_claim(scope_status, obligations, claim):
 def test_rtl_as_spec_is_never_verified(scope_status, obligations, claim):
     r = report(scope_status, obligations, kind='rtl')
     assert r.claim == claim
-    assert bool(r.blockers) == (claim != RTL_AS_SPEC)
+    assert bool(r.blockers) == (claim != RTL_AS_SPEC_FOR_DECLARED_CONFIGURATIONS)
 
 
 def test_proven_configurations():

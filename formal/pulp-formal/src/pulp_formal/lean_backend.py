@@ -1,15 +1,15 @@
 # Copyright 2026 ETH Zurich and University of Bologna.
 # Solderpad Hardware License, Version 0.51, see LICENSE for details.
 # SPDX-License-Identifier: SHL-0.51
-"""The `lean` backend: proofs in Lean, for every value of the parameters at once.
+"""The `sv2lean` backend: proofs in Lean, for every value of the parameters at once.
 
 It binds the parameters freely: one job covers every value of the DUT's public parameters, of
 their declared SV types, that satisfies the parameter-only assumptions of the canonical spec.
-The scope's grid of values is not used. The models are those of `models.py`, as for every
+The scope's grid of values is not used. The harnesses are those of `harnesses.py`, as for every
 backend, with their parameters left free.
 
-sv2lean, a separate tool, translates each model (its top module and its role table) and the
-modules it instantiates into Lean, and lowers each model's objective to a proposition; this
+sv2lean, a separate tool, translates each harness (its top module and its role table) and the
+modules it instantiates into Lean, and lowers each harness's objective to a proposition; this
 backend names those propositions after the obligations (`Propositions.lean`), with the
 expected theorem names, builds them in a fresh workspace and admits the proofs of a checked-in
 proof module (`proof_admission.py`). Nothing here, or in sv2lean, writes or chooses a proof.
@@ -18,7 +18,7 @@ proof module (`proof_admission.py`). Nothing here, or in sv2lean, writes or choo
              proven.
     prove:   the same from scratch, then admit `<scope dir>/lean_proofs/Proofs.lean`.
 
-The model `domain` has two propositions: `domain`, its cover objective, for every legal parameter
+The harness `domain` has two propositions: `domain`, its cover objective, for every legal parameter
 value some input is in the domain, and `legal_nonempty`, its witness objective, some legal parameter
 value has an input in the domain. Without the second, every proposition would hold trivially if
 no parameter value were legal.
@@ -39,17 +39,17 @@ from .util import DEFINES, run_cmd
 PREPARE = 'prepare'
 
 
-# The proposition that the witness objective of a model becomes, for the models that have one.
+# The proposition that the witness objective of a harness becomes, for the harnesses that have one.
 WITNESSES = {'domain': 'legal_nonempty'}
 
 
-def theorems(model):
-    """The propositions of a model, which are also the names of their theorems."""
-    return [model] + ([WITNESSES[model]] if model in WITNESSES else [])
+def theorems(harness):
+    """The propositions of a harness, which are also the names of their theorems."""
+    return [harness] + ([WITNESSES[harness]] if harness in WITNESSES else [])
 
 
 def _kind(m):
-    """The kind of the objective of model `m`, besides its witness."""
+    """The kind of the objective of harness `m`, besides its witness."""
     return 'cover' if m.cover else 'prove'
 
 
@@ -92,7 +92,7 @@ def proof_dir(job):
 
 
 class LeanBackend(Backend):
-    name = 'lean'
+    name = 'sv2lean'
     fragments = ('combinational',)
     binding = FREE
 
@@ -153,14 +153,14 @@ class LeanBackend(Backend):
             ['-D' + d for d in DEFINES] + args
         return _run(cmd, job.workdir, job.timeout)
 
-    # The models -----------------------------------------------------------------------------
+    # The harnesses -----------------------------------------------------------------------------
 
     def prove(self, job, design, checks, proofs):
         lake = _lake(job.lake)
-        models = checks + proofs
+        harnesses = checks + proofs
         res = {}
         todo = []
-        for m in models:
+        for m in harnesses:
             if m.independent:
                 res[m.name] = {'status': UNSUPPORTED, 'evidence': None,
                                'detail': 'the independence of the domain from the outputs of the '
@@ -170,27 +170,23 @@ class LeanBackend(Backend):
         if not todo:
             return res, None
         wd = job.workdir
-        tops = wd / 'models'
-        shutil.rmtree(str(tops), ignore_errors=True)
-        tops.mkdir(parents=True)
         files, specs = [], []
         for m in todo:
-            path = tops / 'pf_{}.sv'.format(m.name)
-            path.write_text(m.top)
-            files += ['--file', str(path)]
+            files += ['--file', str(m.path)]
             roles = [{'action': r.action, 'flavor': r.flavor, 'instance': r.instance}
                      for r in m.roles]
             specs.append({'top': 'pf_' + m.name, 'kind': _kind(m), 'roles': roles})
             if m.name in WITNESSES:
                 specs.append({'top': 'pf_' + m.name, 'kind': 'witness', 'roles': roles})
-        (tops / 'objectives.json').write_text(json.dumps(specs, indent=1) + '\n')
+        objectives = wd / 'objectives.json'
+        objectives.write_text(json.dumps(specs, indent=1) + '\n')
         out = wd / 'sv2lean'
         rc, text = self._translate(job, out, ['--file', design.binds] + files +
-                                   ['--objectives', str(tops / 'objectives.json')])
+                                   ['--objectives', str(objectives)])
         if rc != 0:
             diag = _diagnostics(out)
             status = UNSUPPORTED if diag and diag[0]['kind'] != 'input' else ERROR
-            detail = 'sv2lean cannot translate the models: {}'.format(
+            detail = 'sv2lean cannot translate the harnesses: {}'.format(
                 _describe(diag) or (text or '').strip()[-500:])
             res.update({m.name: {'status': status, 'evidence': str(out / 'diagnostics.json'),
                                  'detail': detail} for m in todo})
@@ -257,8 +253,8 @@ class LeanBackend(Backend):
                 res[m.name] = dict(bad[0], detail='; '.join(p['detail'] for p in bad))
         return res, cov
 
-    def _workspace(self, workspace, out, lean_dir, models, design, man, job):
-        """Write the Lake workspace of the propositions; a result for every model if it cannot."""
+    def _workspace(self, workspace, out, lean_dir, harnesses, design, man, job):
+        """Write the Lake workspace of the propositions; a result for every harness if it cannot."""
         if lean_dir is None or not (lean_dir / 'SVCore.lean').is_file():
             return {'status': ERROR, 'evidence': None,
                     'detail': "sv2lean's Lean library (SVCore) was not found"}
@@ -284,11 +280,11 @@ class LeanBackend(Backend):
         lines = ['/-',
                  'Generated by pulp-formal: the propositions of the obligations of `{}` with free '
                  'parameters. Do not edit.'.format(job.scope['dut']), '',
-                 'Each proposition is the objective that sv2lean lowered from a model of',
-                 '`models.py`; a proof module proves `Proofs.<name> : Propositions.<name>`.', '-/']
-        lines += ['import Gen.pf_{}'.format(m.name) for m in models]
+                 'Each proposition is the objective that sv2lean lowered from a harness of',
+                 '`harnesses.py`; a proof module proves `Proofs.<name> : Propositions.<name>`.', '-/']
+        lines += ['import Gen.pf_{}'.format(m.name) for m in harnesses]
         lines += ['', 'namespace Propositions', '']
-        for m in models:
+        for m in harnesses:
             obj = objectives[('pf_' + m.name, _kind(m))]
             lines += ['/-- `{}`: {}. -/'.format(m.name, m.proven),
                       'def {} : Prop := {}'.format(m.name, obj['lean']['objective']), '']
@@ -302,11 +298,11 @@ class LeanBackend(Backend):
         (workspace / 'Propositions.lean').write_text('\n'.join(lines))
         return None
 
-    def _prepare(self, job, models):
+    def _prepare(self, job, harnesses):
         """The scaffold of the proof module: each theorem to prove, by `sorry`."""
         scaffold = ['import Propositions', '', '/-! Scaffold generated by `pulp-formal prepare`: '
                     'replace each `sorry` with a proof. -/', '', 'namespace Proofs', '']
-        for m in models:
+        for m in harnesses:
             for t in theorems(m.name):
                 scaffold += ['theorem {} : Propositions.{} := by'.format(t, t), '  sorry', '']
         scaffold += ['end Proofs', '']

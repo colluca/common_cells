@@ -13,19 +13,18 @@ This page lists all **proof obligations**, or **obligations** for short: stateme
 | `interface` | `executable`, `predicate` | The port lists of the DUT and the spec must match. For an executable spec, all ports must have the same names, directions and widths. For a predicate spec, the names and widths are the same, but the outputs of the DUT are inputs of the spec. Any spec may also have [care masks](specs.md#completeness-and-care-masks): an extra output `<out>_care` for an output `<out>` of the DUT, of the same width. No other ports are allowed. |
 | `fragment` | all | The DUT and the spec meet the rules of the `fragment` set in the [scope](scopes.md). Combinational: neither DUT nor spec have state, and their properties are immediate or in `initial` blocks, never clocked. Sequential: the clock and reset of the scope are 1-bit inputs of the DUT. Both: their only formal statements are assertions and assumptions. |
 | [`spec.domain_determinism`](#specdomain_determinism) | all | The domain is well defined: it does not depend on undefined or undriven bits, nor on the initial state of a sequential spec. |
-| [`spec.determinism`](#specdeterminism) | all | The spec is well defined on its domain: for every input in the domain, its outputs and properties do not depend on undefined or undriven bits, nor on the initial state of a sequential spec. Output bits that a care mask leaves free are exempt. |
+| [`spec.determinism`](#specdeterminism) | all | The spec is well defined on its domain: for every input in the domain, its outputs, or the assertions of a predicate, do not depend on undefined or undriven bits, nor on the initial state of a sequential spec. Output bits that a care mask leaves free are exempt. |
 | [`spec.domain`](#specdomain) | all | The domain is not empty (for a sequential spec: some input is legal in cycle 0, with reset asserted). For a predicate, which reads the outputs of the DUT, the assumptions must not depend on them. |
 | [`spec.uniqueness`](#specuniqueness) | `predicate` | At most one output satisfies the spec for each input in the domain. The backend proves that any two outputs that both satisfy its assertions, for the same input, are the same  in their care masks and unmasked bits. |
 | [`spec.totality`](#spectotality) | `predicate` | At least one output satisfies the spec for each input in the domain. |
 | [`conformance`](#conformance) | `executable`, `predicate` | The DUT conforms to its spec: it is equivalent to its executable spec, or satisfies its predicate spec. |
-| [`composition`](#composition) | all | The backend proves, for every input in the domain, every assertion inside the DUT, in its RTL and in the specs [bound to its submodules](composition.md), and, unless the DUT is its own spec, every assumption there, as an assertion. It is proven at once if there is none. |
 
 </div>
 
 ## Harnesses
 
 `interface` and `fragment` are **structural checks**: they statically inspect the ports, the state and the properties of the DUT and the spec, so there is nothing to prove.
-All other obligations are statements about the behaviour of the DUT and the spec, for every input, and must be proven by a [backend](backends.md).
+All other obligations are statements about the behaviour of the DUT and the spec, for every input, and must be proven by a [backend](usage.md#backends).
 `spec.totality` follows from another obligation; each of the others is proven on a **harness** of its own.
 
 A harness turns an obligation into a design that a formal tool can work on.
@@ -255,32 +254,6 @@ $$
 \forall x \in D:\quad P(x, \mathrm{DUT}(x))
 $$
 
-### `composition`
-
-**Top module:**
-
-![The implementation reads a free input x. It contains submodules, to which their own specifications are bound. The specification of the implementation reads the same input x and, if it is a predicate, the actual output y. The top module checks nothing itself.](assets/harness-composition.svg)
-
-**Role table:**
-
-| Instance | Assumptions | Assertions |
-|---|---|---|
-| DUT | proven | proven |
-| Spec | assumed | dropped |
-
-**Statement:**
-
-The statement is made by the existing properties inside the DUT: those in its RTL, in its submodules, and in the specs [bound to them](composition.md).
-The role table turns the assumptions among them into assertions.
-With $Q$ the set of these properties:
-
-$$
-\forall x \in D,\ q \in Q:\quad q(x)
-$$
-
-If the DUT is its own spec, the top module contains the DUT alone.
-Its assumptions define the domain, so they are assumed, and only its assertions are proven.
-
 ## Report
 
 `prove` writes `<builddir>/<ip>/report.json`.
@@ -302,7 +275,7 @@ It is one of:
 
 | Claim | When |
 |---|---|
-| `VERIFIED` | Every obligation is proven, for every legal value of the parameters (`sv2lean` only, see [Lean proofs](lean.md)) |
+| `VERIFIED` | Every obligation is proven, for every legal value of the parameters (`sv2lean` only) |
 | `VERIFIED_FOR_DECLARED_CONFIGURATIONS` | Every obligation is proven, but only for the configurations that the scope declares |
 | `RTL_AS_SPEC`, `RTL_AS_SPEC_FOR_DECLARED_CONFIGURATIONS` | The same two claims for an RTL-as-spec IP: its RTL is a valid spec. Nothing was proven against it, so it is not verified |
 | `PARTIALLY_VERIFIED` | Only some configurations are fully proven |

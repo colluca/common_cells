@@ -23,7 +23,18 @@ parameters:
 - `predicate`: a [predicate](specs.md#predicate)
 - `rtl`: there is no separate spec, treat the RTL of the DUT itself as the spec
 
-`parameters` is optional, and determines which configurations of the IP are tested.
-Every combination of parameter values is one configuration.
-Unknown keys are an error, so no part of the scope is silently ignored.
-A parameter that is not listed keeps its default value, and a scope without parameters, e.g. for an IP that has none, has a single configuration, named `default`.
+`parameters` lists the parameter values to prove the IP for, see [Configurations](#configurations).
+
+## Configurations
+
+Formal tools generally work on a design with fixed parameter values, so a proof holds only for the values it was run with.
+An IP is therefore proven separately for each **configuration**, i.e. each combination of parameter values.
+
+The `parameters` entry of the scope defines a grid of configurations: all combinations of parameter values listed in the scope.
+The example above has 64 values of `Width` and 2 of `Mode`, so 128 configurations.
+Nothing is proven for values outside the grid.
+
+A parameter that is not listed keeps its default value.
+Without a `parameters` entry, e.g. for an IP that has no parameters, there is a single configuration, named `default`.
+
+The [`sv2lean`](usage.md#backends) backend is an exception: it proves an IP for all legal values of its parameters at once, and therefore does not use the `parameters` entry.

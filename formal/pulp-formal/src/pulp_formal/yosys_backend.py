@@ -1,12 +1,12 @@
 # Copyright 2026 ETH Zurich and University of Bologna.
 # Solderpad Hardware License, Version 0.51, see LICENSE for details.
 # SPDX-License-Identifier: SHL-0.51
-"""The `yosys` backend: SymbiYosys proves each model (`models.py`) in a single step, read by
+"""The `yosys` backend: SymbiYosys proves each harness (`harnesses.py`) in a single step, read by
 Yosys with the slang frontend. Combinational designs only.
 
 The sources and the top module are read with their hierarchy kept, which gives each instance
-a module of its own, named after its path: `<module>$pf_<model>.<instance path>`. A role is a
-`chformal` command on the modules of its instance. The model is then flattened, and its
+a module of its own, named after its path: `<module>$pf_<harness>.<instance path>`. A role is a
+`chformal` command on the modules of its instance. The harness is then flattened, and its
 undefined and undriven bits become free values, chosen independently in each instance.
 """
 
@@ -16,7 +16,7 @@ import shutil
 
 from . import slang
 from .backends import Backend
-from .models import DEPENDENT
+from .harnesses import DEPENDENT
 from .report import ERROR, FAILED, PROVEN, TIMEOUT, UNKNOWN
 from .util import run_cmd, tool_version
 
@@ -48,47 +48,48 @@ class YosysBackend(Backend):
         return res, None
 
 
-def _select(model, instance):
+def _select(harness, instance):
     """The modules of the properties inside `instance`: those it states and those of the
     instances inside it."""
     if instance == '':
         return '*'
-    return '*$pf_{0}.{1} *$pf_{0}.{1}.* %u'.format(model, instance)
+    return '*$pf_{0}.{1} *$pf_{0}.{1}.* %u'.format(harness, instance)
 
 
-def _script(job, design, model, top, dependence):
+def _script(job, design, harness, dependence):
     lines = [slang.PLUGIN,
-             slang.read_slang(job.scope['flist'], {}, 'pf_' + model.name, [design.binds, top]),
+             slang.read_slang(job.scope['flist'], job.cfg, 'pf_' + harness.name,
+                              [design.binds, harness.path]),
              'proc']
-    if model.independent:
-        inst, _ = model.independent
+    if harness.independent:
+        inst, _ = harness.independent
         lines.append('setattr -set pf_independent 1 t:$check {} %i'.format(
-            _select(model.name, inst)))
+            _select(harness.name, inst)))
     lines += ['chformal -{} {} {}'.format(r.flavor, _CHFORMAL[r.action],
-                                          _select(model.name, r.instance))
-              for r in model.roles]
+                                          _select(harness.name, r.instance))
+              for r in harness.roles]
     lines += ['flatten', 'setundef -undriven -anyseq'] + LOWER_PROPERTIES
-    if model.independent:
+    if harness.independent:
         # The assumptions in the forward cone of the signals they must not read.
         lines.append('tee -q -o {} select -list w:{}* %co* t:$assume %i a:pf_independent %i'
-                     .format(dependence, model.independent[1]))
+                     .format(dependence, harness.independent[1]))
     return lines
 
 
-def _prove(job, design, model):
-    """Prove `model` with SymbiYosys in <workdir>/<model name>."""
-    top = job.workdir / 'pf_{}.sv'.format(model.name)
-    top.write_text(model.top)
-    wd = job.workdir / model.name
-    shutil.rmtree(str(wd), ignore_errors=True)
-    dependence = job.workdir / (model.name + '.dependence')
-    if dependence.exists():
-        dependence.unlink()
-    sby_path = job.workdir / (model.name + '.sby')
+def _prove(job, design, harness):
+    """Prove `harness` in <workdir>/<obligation>, which holds the SymbiYosys script,
+    `script.sby`, and what SymbiYosys writes, in `sby`."""
+    root = job.workdir / harness.obligation
+    # Results of an earlier run must not be read as those of this one.
+    shutil.rmtree(str(root), ignore_errors=True)
+    root.mkdir()
+    wd = root / 'sby'
+    dependence = root / 'dependence.txt'
+    sby_path = root / 'script.sby'
     sby_path.write_text('\n'.join(
-        ['[options]', 'mode ' + ('cover' if model.cover else 'prove'), 'depth 1', '',
+        ['[options]', 'mode ' + ('cover' if harness.cover else 'prove'), 'depth 1', '',
          '[engines]', 'smtbmc', '', '[script]'] +
-        _script(job, design, model, top, dependence) + ['']))
+        _script(job, design, harness, dependence) + ['']))
     # SymbiYosys takes the Yosys command from $YOSYS, which may hold an outer wrapper
     # (e.g. `oseda yosys`); let it use the Yosys next to itself instead.
     env = {k: v for k, v in os.environ.items() if k != 'YOSYS'}
@@ -101,7 +102,7 @@ def _prove(job, design, model):
                 'evidence': ev}
     status_file = wd / 'status'
     status = status_file.read_text().split()[0] if status_file.exists() else ERROR
-    if status in ('PASS', 'FAIL') and model.independent:
+    if status in ('PASS', 'FAIL') and harness.independent:
         if not dependence.exists():
             return {'status': ERROR, 'evidence': ev, 'detail': 'no dependence check'}
         cells = [line.split('/', 1)[-1] for line in dependence.read_text().split()]
@@ -109,11 +110,11 @@ def _prove(job, design, model):
             return {'status': FAILED, 'evidence': str(dependence),
                     'detail': '{} ({})'.format(DEPENDENT, ', '.join(cells))}
     if status == 'PASS':
-        return {'status': PROVEN, 'detail': model.proven, 'evidence': ev}
+        return {'status': PROVEN, 'detail': harness.proven, 'evidence': ev}
     if status == 'FAIL':
         traces = sorted(str(p) for p in wd.glob('engine_*/trace*.vcd'))
-        detail = model.failed
-        failing = failed_assertions(log, model.strip)
+        detail = harness.failed
+        failing = failed_assertions(log)
         if failing:
             detail += ' (failed: {})'.format(', '.join(failing))
         return {'status': FAILED, 'detail': detail, 'evidence': traces[0] if traces else ev}
@@ -123,10 +124,8 @@ def _prove(job, design, model):
             'evidence': ev}
 
 
-def failed_assertions(log, strip=''):
+def failed_assertions(log):
     """The names of the assertions that a counterexample in the SymbiYosys log `log`
-    violates, without the prefix `strip`: hierarchical names in the model, e.g.
-    `i_dut.i_child.i_pf_spec.legal_sel`."""
+    violates: hierarchical names in the harness, e.g. `i_spec.count`."""
     text = log.read_text(errors='replace') if log.exists() else ''
-    names = sorted(set(_ASSERT_FAILED.findall(text)))
-    return [n[len(strip):] if strip and n.startswith(strip) else n for n in names]
+    return sorted(set(_ASSERT_FAILED.findall(text)))

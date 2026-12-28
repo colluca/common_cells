@@ -12,7 +12,7 @@ source formal/sv2lean/.venv/bin/activate
 # Translate a top module and everything it instantiates
 sv2lean translate --flist build/formal.flist -D SYNTHESIS --top cc_binary_to_gray --out out/
 
-# Translate a model together with its proof objectives (as pulp-formal does)
+# Translate a harness together with its proof objectives (as pulp-formal does)
 sv2lean translate --flist build/formal.flist -D SYNTHESIS --file pf_conformance.sv \
     --objectives objectives.json --out out/
 
