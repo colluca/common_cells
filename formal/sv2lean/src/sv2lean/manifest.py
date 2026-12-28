@@ -40,11 +40,11 @@ def _desc(ref):
     return ref[1] if ref[0] == 'num' else ref[1]('p')
 
 
-def manifest(modules, objectives, sources, files):
+def manifest(modules, packages, objectives, sources, files):
     """Build the manifest of a translation and return it as a dictionary, ready for JSON.
 
     `modules` are the translated modules, as the lowering ([`lower`][sv2lean.lower]) produces
-    them, and `objectives` are the manifest entries of the objectives, as
+    them, `packages` are the translated packages, and `objectives` are the manifest entries of the objectives, as
     [`objectives.lower`][sv2lean.objectives.lower] returns them. `sources` are the
     [`Sources`][sv2lean.slang_source.Sources] that were read, and `files` maps the path of each
     output file to its contents. The manifest records:
@@ -54,7 +54,8 @@ def manifest(modules, objectives, sources, files):
     - with which semantics: the hashes of the Lean files that define it (`SVCore.lean`) and the
       Lean toolchain;
     - what was produced: each translated module with its parameters, ports, choices,
-      registers, properties and obligations, the objectives, and the SHA-256 hash of every
+      registers, properties and obligations, the items of each package that they use, the
+      objectives, and the SHA-256 hash of every
       output file.
     """
     base = sources.base
@@ -89,13 +90,17 @@ def manifest(modules, objectives, sources, files):
                                          'location': str(c.loc), 'text': c.text}
                                         for c in m.untranslated],
             'obligations': [{'prop': p, 'location': l, 'why': w} for p, l, w in m.wf],
-            'instantiates': m.deps,
+            'instantiates': m.deps, 'packages': m.packages,
         })
     return {
         'tool': 'sv2lean', 'version': __version__,
         'semantics': _semantics(),
         'inputs': {'command': sources.args, 'files': inputs},
         'modules': mods,
+        'packages': [{'name': p.name, 'lean_module': p.ns,
+                      'items': [{'lean': '{}.{}'.format(p.ns, name), 'location': loc}
+                                for name, loc in sorted(p.sourcemap.items())]}
+                     for p in packages],
         'objectives': objectives,
         'outputs': {rel: _sha256(text) for rel, text in sorted(files.items())},
     }

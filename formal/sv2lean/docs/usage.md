@@ -25,9 +25,9 @@ only: it lists their concurrent properties without translating them into a Lean 
 
 The output directory holds:
 
-- `Gen/<module>.lean` for each module translated;
-- `ir/<module>.json`, the module as parsed, before lowering, with its parameters left as
-  names (for inspection; nothing reads it back);
+- `Gen/<module|package>.lean` for each translated module or package;
+- `ir/<module|package>.json`, the module or package as parsed, before lowering,
+  with its parameters left as names (for inspection; nothing reads it back);
 - `sourcemap.json`: for each generated Lean definition, the SystemVerilog location it was
   translated from (for tracing a Lean goal back to the RTL; nothing reads it back);
 - `manifest.json`: the inputs and their SHA-256, the hash of the semantics and the toolchain,

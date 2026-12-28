@@ -45,12 +45,30 @@ def forDownLoop {α : Type} (body : Nat → α → α) : Nat → α → α
   | 0, s => s
   | n + 1, s => forDownLoop body n (body n s)
 
+/-- `n` iterations of `body`, the index going up from `0` to `n - 1`. -/
+def forUpLoop {α : Type} (body : Nat → α → α) : Nat → α → α
+  | 0, s => s
+  | n + 1, s => body n (forUpLoop body n s)
+
+/-- `f` applied `n` times to `init`. -/
+def iterate {α : Type} (f : α → α) : Nat → α → α
+  | 0, s => s
+  | n + 1, s => f (iterate f n s)
+
+/-- Element `k` of `x`, seen as an array of elements of `w` bits, element 0 in the least
+significant bits. Bits beyond `x` read as 0. -/
+def elemAt {n : Nat} (w : Nat) (x : BitVec n) (k : Nat) : BitVec w := x.extractLsb' (k * w) w
+
+/-- `x` with element `k`, of `w` bits, set to `v`; the bits beyond `x` are dropped. -/
+def setElem {n w : Nat} (x : BitVec n) (k : Nat) (v : BitVec w) : BitVec n :=
+  (x &&& ~~~((BitVec.allOnes w).setWidth n <<< (k * w))) ||| (v.setWidth n <<< (k * w))
+
 /-! ## The operations
 
 The operations that are a `BitVec` operation of Lean are `@[simp]`: `simp` rewrites them to
 it, where Lean's lemmas about `BitVec` apply, and `simp only` keeps them unless it is given
-them. `bitRead`, `bitWrite`, `forDown` and the implicit operations are not: a proof unfolds
-them when it needs to. -/
+them. The dynamic reads and writes, the loops, `settle`, `pow2`, `clog2` and the implicit
+operations are not: a proof unfolds them when it needs to. -/
 
 namespace Op
 
@@ -81,6 +99,21 @@ unsigned operand. -/
 
 /-- `x - y`, modulo `2^w`. -/
 @[simp] def sub {w : Nat} (x y : BitVec w) : BitVec w := x - y
+
+/-- `x * y`, modulo `2^w`: the same for signed and unsigned operands. -/
+@[simp] def mul {w : Nat} (x y : BitVec w) : BitVec w := x * y
+
+/-- `2 ** e` at `w` bits, i.e. `2^e mod 2^w`, for an exponent signed or not. For a negative
+exponent it is 0, as in SV for a base greater than 1. -/
+def pow2 {iw : Nat} (w : Nat) (signed : Bool) (e : BitVec iw) : BitVec w :=
+  match indexPos iw signed e with
+  | some k => BitVec.twoPow w k
+  | none => 0
+
+/-- `$clog2(x)`: the logarithm of `x` in base 2, rounded up, and 0 for `x = 0`. SV reads the
+argument as unsigned, and returns an `integer` (32 bits, signed). -/
+def clog2 {w : Nat} (x : BitVec w) : BitVec 32 :=
+  BitVec.ofNat 32 (if x.toNat ≤ 1 then 0 else Nat.log2 (x.toNat - 1) + 1)
 
 /-- `x == y`: 1 if the operands are equal (two-state). -/
 @[simp] def eq {w : Nat} (x y : BitVec w) : BitVec 1 := BitVec.ofBool (x == y)
@@ -127,11 +160,46 @@ def bitWrite {w iw : Nat} (signed : Bool) (x : BitVec w) (i : BitVec iw) (b : Bi
   | some k => setBit x k (b.getLsbD 0)
   | none => x
 
+/-- `x[i]`, an element of `w` bits of the packed array `x`, for a dynamic index `i`, signed or
+not. Out of range it reads 0 where SV reads `X`: as for `bitRead`, sv2lean emits an obligation
+(`inRange`) that rules that out. -/
+def elemRead {n iw : Nat} (w : Nat) (signed : Bool) (x : BitVec n) (i : BitVec iw) : BitVec w :=
+  match indexPos iw signed i with
+  | some k => elemAt w x k
+  | none => 0
+
+/-- `x[i] = v` for an element of `w` bits of the packed array `x`; a write out of range has no
+effect, as in SV. -/
+def elemWrite {n w iw : Nat} (signed : Bool) (x : BitVec n) (i : BitVec iw) (v : BitVec w) :
+    BitVec n :=
+  match indexPos iw signed i with
+  | some k => setElem x k v
+  | none => x
+
 /-- The loop `for (int k = n - 1; k >= 0; k--) state = body(k, state)`, from `init`. `k` is an
 SV `int` (32 bits); `n` is a static `Nat` that sv2lean computes from the loop's bounds
 (`forDownCount`), so it never exceeds `2^31` and `k` is exact. -/
 def forDown {α : Type} (n : Nat) (init : α) (body : BitVec 32 → α → α) : α :=
   forDownLoop (fun k s => body (BitVec.ofNat 32 k) s) n init
+
+/-- The loop `for (int k = 0; k < n; k++) state = body(k, state)`, from `init`. `k` is 32 bits
+wide, signed or not; `n` is a static `Nat` that sv2lean computes from the loop's bound
+(`forUpCount`), so it never exceeds `2^32` and `k` is exact. -/
+def forUp {α : Type} (n : Nat) (init : α) (body : BitVec 32 → α → α) : α :=
+  forUpLoop (fun k s => body (BitVec.ofNat 32 k) s) n init
+
+/-- The value of signals that generated logic drives from each other, bit by bit or element by
+element, such as the nodes of a tree, where each node reads its children.
+
+SV gives such signals no order of evaluation, only equations: `x = drive x`, where `drive x`
+has every driven bit as its driver computes it from `x`, and every other bit as in `x`. `settle`
+evaluates all the drivers at once, `n` times, starting from `init`. sv2lean makes `init` a
+choice, i.e. an arbitrary value, so what is proven for every choice holds for every solution of
+the equations, whatever `n` is: a solution `x` is what `settle` gives from `init = x`
+(`SVCore.settle_of_solution`). `n` is the number of bits or elements of the signals, which is
+enough for a design without combinational loops to reach its solution. That it has none, and
+that no bit has two drivers, are obligations. -/
+def settle {α : Type} (n : Nat) (init : α) (drive : α → α) : α := iterate drive n init
 
 /-! ### Implicit operations
 
@@ -148,6 +216,10 @@ def sliceLo (dlsb lsb : BitVec 32) : Nat := (lsb.toInt - dlsb.toInt).toNat
 
 /-- The iterations of `for (int k = start; k >= 0; k--)`. -/
 def forDownCount (start : BitVec 32) : Nat := (start.toInt + 1).toNat
+
+/-- The iterations of `for (int k = 0; k < stop; k++)`, whose comparison is signed or not. -/
+def forUpCount (signed : Bool) (stop : BitVec 32) : Nat :=
+  if signed then stop.toInt.toNat else stop.toNat
 
 end Op
 
@@ -171,8 +243,8 @@ def partSelectOk (dmsb dlsb msb lsb : BitVec 32) : Prop :=
 instance (dmsb dlsb msb lsb : BitVec 32) : Decidable (partSelectOk dmsb dlsb msb lsb) := by
   unfold partSelectOk; infer_instance
 
-/-- The dynamic index `i` selects a bit of a `w`-bit vector: what `bitRead` needs to read
-the bit SV reads. -/
+/-- The dynamic index `i` selects a bit of a `w`-bit vector, or an element of an array of `w`
+elements: what `bitRead` and `elemRead` need to read what SV reads. -/
 def inRange (w iw : Nat) (signed : Bool) (i : BitVec iw) : Prop :=
   match indexPos iw signed i with
   | some k => k < w
@@ -180,5 +252,10 @@ def inRange (w iw : Nat) (signed : Bool) (i : BitVec iw) : Prop :=
 
 instance (w iw : Nat) (signed : Bool) (i : BitVec iw) : Decidable (inRange w iw signed i) := by
   unfold inRange; split <;> infer_instance
+
+/-- The position that the index `i` selects, which `inRange` says exists. The obligations that
+generated logic has one driver per bit or element, and no combinational loop, name bits and
+elements by it. -/
+def position {iw : Nat} (signed : Bool) (i : BitVec iw) : Nat := (indexPos iw signed i).getD 0
 
 end SVCore

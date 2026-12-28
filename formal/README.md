@@ -29,6 +29,7 @@ part of `make all`:
 ### Spec-based verification with pulp-formal
 Some IPs have a single canonical specification, and are checked by
 [pulp-formal](pulp-formal/README.md). They are listed in `SPEC_IPS` in the `Makefile`.
+The [tutorial](pulp-formal/docs/tutorial.md) of pulp-formal verifies one of them, `cc_lzc`, step by step.
 `BACKEND` chooses the pulp-formal backend: `yosys` (the default) checks the combinational
 IPs only, and skips the sequential ones; `jasper` (Cadence Jasper, with `JASPER` its
 command) checks all of them.

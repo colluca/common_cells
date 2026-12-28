@@ -2,7 +2,8 @@
  * Solderpad Hardware License, Version 0.51, see LICENSE for details.
  * SPDX-License-Identifier: SHL-0.51 */
 
-/* Tables whose first two columns are as wide as their content, and never wrap. */
+/* Tables whose first column, or first two, are as wide as their content, and never wrap. */
+.nowrap-1 table :is(th, td):first-child,
 .nowrap-2 table :is(th, td):nth-child(-n + 2) {
   white-space: nowrap;
 }

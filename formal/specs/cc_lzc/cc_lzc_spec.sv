@@ -31,6 +31,12 @@ module cc_lzc_spec import cc_pkg::*; #(
   output logic                empty_o
 );
 
+  // Legal configurations: at least one bit, and `Width` fits a positive `int`. SV tools read
+  // range bounds as signed 32-bit values, so beyond that `[Width-1:0]` is not `Width` bits wide.
+  initial begin
+    legal_width: assume (Width > 0 && Width <= 32'h7FFF_FFFF);
+  end
+
   // Input reordered so that bit 0 is the first bit to be counted.
   logic [Width-1:0] scan;
 

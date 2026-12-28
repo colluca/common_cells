@@ -44,10 +44,12 @@ def write_sources(tmp_path, sources):
 
 
 def translate(tmp_path, sources, tops, specs=(), files=(), out=None):
-    """Translate the SV texts `sources` ({file name: text}) and `files`; returns
-    (translator, manifest, output directory)."""
+    """Translate the SV texts `sources` ({file name: text}) and `files`, which may include the
+    headers of the repository; returns (translator, manifest, output directory)."""
     paths = write_sources(tmp_path, sources) + [Path(f) for f in files]
-    src = Sources(files=paths, defines=['SYNTHESIS'], base=REPO)
+    flist = tmp_path / 'include.f'
+    flist.write_text('+incdir+{}\n'.format(REPO / 'include'))
+    src = Sources(flist=flist, files=paths, defines=['SYNTHESIS'], base=REPO)
     tr = Translator(Reader(src))
     spec_path = tmp_path / 'objectives.json'
     spec_path.write_text(json.dumps(list(specs)))

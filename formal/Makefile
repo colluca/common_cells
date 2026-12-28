@@ -123,7 +123,7 @@ spec_review: $(SPEC_REVIEWS)
 pulp_formal_test: $(if $(filter sv2lean,$(BACKEND)),$(SV2LEAN_VENV)/installed sv2lean_lean)
 
 # IPs proven with free parameters by pulp-formal's sv2lean backend.
-LEAN_IPS     := cc_binary_to_gray
+LEAN_IPS     := cc_binary_to_gray cc_lzc
 LEAN_PROVE   := $(addsuffix .lean_prove,$(LEAN_IPS))
 LEAN_PREPARE := $(addsuffix .lean_prepare,$(LEAN_IPS))
 

@@ -18,6 +18,7 @@ describes the translation rules with an example.
 """
 
 import dataclasses
+import re
 from typing import List, Optional
 
 from . import parametric_ir as ir
@@ -105,14 +106,20 @@ def _wterm(desc, pt, local=None):
 
 @dataclasses.dataclass
 class _Range:
-    """A declared packed range `[msb:lsb]`.
+    """A declared packed range `[msb:lsb]`, the first one if there are two.
 
     `msb` and `lsb` are Lean terms of type `BitVec 32` for the bounds, over the parameters
-    `p`. `lsb_zero` says whether the least significant bound is the literal 0.
+    `p`. `lsb_zero` says whether the least significant bound is the literal 0. `count` is the
+    number of bits or elements in the range, and `elem` the width of an element if there is a
+    second range, else None. `frames` are the conditions under which the declaration exists,
+    as `_ModuleLowering.frames` holds them.
     """
     msb: str
     lsb: str
     lsb_zero: bool
+    count: object
+    elem: object = None
+    frames: tuple = ()
 
 
 @dataclasses.dataclass
@@ -185,6 +192,8 @@ class ModuleOut:
     """Maps the name of each generated Lean definition to the source location it comes from."""
     deps: list
     """The names of the modules that the module instantiates."""
+    packages: list
+    """The names of the packages whose items the module uses."""
 
     params: list
     """The public parameters, each as (SystemVerilog name, Lean field, SystemVerilog type as
@@ -249,7 +258,7 @@ class _ExprLowering:
     and signedness](../translation.md#sizing-and-signedness).
     """
 
-    def __init__(self, mod, env, loops=(), static=False):
+    def __init__(self, mod, env, static=False):
         """Create a translator for the expressions of the module that `mod` translates, a
         `_ModuleLowering`.
 
@@ -257,11 +266,10 @@ class _ExprLowering:
         location to an `_Entry`. The caller chooses what it gives, e.g. the current values of
         the signals in driver code, the loop variables inside a loop, or only the parameters
         where the expression must be static. `mod` receives the static definitions and the
-        obligations that the translation makes. `loops` are the loops around the expression,
-        as `_Loop`s, outermost first, which the obligations of dynamic reads quantify over.
-        `static` records that the expression must be static, and is not otherwise used.
+        obligations that the translation makes. `static` records that the expression must be
+        static, and is not otherwise used.
         """
-        self.mod, self.env, self.loops, self.static = mod, env, list(loops), static
+        self.mod, self.env, self.static = mod, env, static
 
     # Types ---------------------------------------------------------------------------------
 
@@ -269,6 +277,12 @@ class _ExprLowering:
         """Return the type that SystemVerilog gives `e` on its own, without its context."""
         if isinstance(e, ir.Ident):
             return self.env(e.name, e.loc).svt
+        if isinstance(e, ir.ScopedIdent):
+            return self.mod.scoped(e).svt
+        if isinstance(e, ir.Clog2):
+            return _SVT(sc.WNum(32), True)
+        if isinstance(e, ir.FuncCall):
+            return self.mod.function(e)[2]
         if isinstance(e, ir.IntLit):
             return _SVT(sc.WNum(e.width or 32), e.signed)
         if isinstance(e, ir.Fill):
@@ -278,14 +292,16 @@ class _ExprLowering:
                 return self.selftype(e.x)
             return _SVT(sc.WNum(1), False)
         if isinstance(e, ir.Binary):
-            if e.op in ('+', '-', '&', '|', '^'):
+            if e.op == '**':
+                return self.selftype(e.l)
+            if e.op in ('+', '-', '*', '&', '|', '^'):
                 a, b = self.selftype(e.l), self.selftype(e.r)
                 return _SVT(_wmax(a.w, b.w), a.signed and b.signed)
             return _SVT(sc.WNum(1), False)
         if isinstance(e, ir.Cond):
             a, b = self.selftype(e.t), self.selftype(e.e)
             return _SVT(_wmax(a.w, b.w), a.signed and b.signed)
-        if isinstance(e, (ir.Concat, ir.Repl, ir.BitSel, ir.PartSel, ir.Cast)):
+        if isinstance(e, (ir.Concat, ir.Repl, ir.BitSel, ir.PartSel, ir.Cast, ir.SizeCast)):
             return self.value(e)[1]
         raise unsupported(getattr(e, 'loc', None), 'expression {}'.format(type(e).__name__))
 
@@ -294,9 +310,16 @@ class _ExprLowering:
     def gen(self, e, w, signed):
         """Return the term of `e` evaluated at the width `w` of its context, which is at least
         its own width, in an expression whose signedness is `signed`."""
-        if isinstance(e, ir.Binary) and e.op in ('+', '-', '&', '|', '^'):
-            op = {'+': 'add', '-': 'sub', '&': 'and', '|': 'or', '^': 'xor'}[e.op]
+        if isinstance(e, ir.Binary) and e.op in ('+', '-', '*', '&', '|', '^'):
+            op = {'+': 'add', '-': 'sub', '*': 'mul', '&': 'and', '|': 'or', '^': 'xor'}[e.op]
             return sc.Op2(op, self.gen(e.l, w, signed), self.gen(e.r, w, signed))
+        if isinstance(e, ir.Binary) and e.op == '**':
+            base = e.l
+            if not isinstance(base, ir.IntLit) or base.value != 2 or \
+                    (base.width is not None and base.signed):
+                raise unsupported(e.loc, 'power whose base is not the literal 2')
+            t, svt = self.value(e.r)
+            return sc.Pow2(w, svt.signed, t)
         if isinstance(e, ir.Unary) and e.op == '~':
             return sc.Op1('not', self.gen(e.x, w, signed))
         if isinstance(e, ir.Unary) and e.op == '-':
@@ -315,6 +338,17 @@ class _ExprLowering:
         if isinstance(e, ir.Ident):
             entry = self.env(e.name, e.loc)
             return entry.term, entry.svt
+        if isinstance(e, ir.ScopedIdent):
+            entry = self.mod.scoped(e)
+            return entry.term, entry.svt
+        if isinstance(e, ir.Clog2):
+            return sc.Clog2(self.value(e.x)[0]), _SVT(sc.WNum(32), True)
+        if isinstance(e, ir.FuncCall):
+            fn, args, ret = self.mod.function(e)
+            if len(args) != len(e.args):
+                raise invalid(e.loc, '{} takes {} arguments'.format(e.name, len(args)))
+            return sc.App(fn, [self.convert(x, a) for x, a in zip(e.args, args)],
+                          sc.TBv(ret.w)), ret
         if isinstance(e, ir.IntLit):
             return sc.Const(sc.WNum(e.width or 32), e.value), \
                 _SVT(sc.WNum(e.width or 32), e.signed)
@@ -365,7 +399,8 @@ class _ExprLowering:
             t = sc.Replicate(n, self.value(e.x)[0])
             return t, _SVT(t.ty.w, False)
         if isinstance(e, ir.BitSel):
-            return self.bit_select(e), _SVT(sc.WNum(1), False)
+            t = self.bit_select(e)
+            return t, _SVT(t.ty.w, False)
         if isinstance(e, ir.PartSel):
             t = self.part_select(e)
             return t, _SVT(t.ty.w, False)
@@ -377,6 +412,8 @@ class _ExprLowering:
                 return t, _SVT(svt.w, False)
             target = self.mod.svtype(e.to, 'cast')[0]
             return self.convert(e.x, target), target
+        if isinstance(e, ir.SizeCast):
+            return self.size_cast(e)
         if isinstance(e, (ir.Binary, ir.Unary, ir.Cond)):
             svt = self.selftype(e)
             w = sc.WNum(1) if svt.w == _FILL else svt.w
@@ -389,6 +426,24 @@ class _ExprLowering:
         if svt.w == sc.WNum(1):
             return t
         return sc.Op1('not', sc.Op2('eq', t, sc.Const(svt.w, 0)))
+
+    def size_cast(self, e):
+        """Return the term and the type of a cast to a size, `size'(x)`.
+
+        As the LRM says, the operand is self-determined: it is evaluated at its own width, and
+        the result is then truncated or extended to the size of the cast.
+        """
+        if isinstance(e.x, ir.Fill):
+            raise unsupported(e.loc, 'cast of an unbased unsized literal to a size')
+        t, svt = self.value(e.x)
+        if isinstance(e.size, ir.IntLit) and e.size.value > 0:
+            w = sc.WNum(e.size.value)
+        else:
+            w = sc.WRef(self.mod.static_count(e.size, e.loc, 'size of the cast',
+                                              'the size of a cast'))
+        if w == svt.w:
+            return t, svt
+        return sc.Resize(w, t, svt.signed), _SVT(w, svt.signed)
 
     def convert(self, e, target):
         """Return the term of `e` assigned to a value of type `target`, an `_SVT`.
@@ -420,6 +475,9 @@ class _ExprLowering:
         ranges descend and that the selected bits lie within the declared range of `x`.
         """
         entry = self._base(e.base, e.loc)
+        if entry.rng.elem is not None:
+            raise unsupported(e.loc, 'part-select of {}, which has two packed dimensions'.format(
+                e.base))
         msb = self.mod.static_bv32(e.msb, 'the bound', 'msb_{}_sel'.format(e.base))
         lsb = self.mod.static_bv32(e.lsb, 'the bound', 'lsb_{}_sel'.format(e.base))
         rng = entry.rng
@@ -432,17 +490,17 @@ class _ExprLowering:
         return sc.Slice(lo, w, entry.term)
 
     def bit_select(self, e):
-        """Translate a bit-select `x[i]`.
+        """Translate a select `x[i]` of a bit, or of an element if `x` has two packed ranges.
 
         A constant index becomes a one-bit slice, with the obligation (`partSelectOk`) that it
         lies within the declared range. An index known only at run time becomes a dynamic read,
         with the obligations that the range of `x` is descending (`rangeDesc`) and that the
-        index always selects an existing bit (`inRange`). See
+        index always selects an existing bit (`inRange`). An element is always read that way. See
         [Obligations](../translation.md#obligations).
         """
         entry = self._base(e.base, e.loc)
         rng = entry.rng
-        if self.mod.is_static(e.index):
+        if rng.elem is None and self.mod.is_static(e.index):
             idx = self.mod.static_bv32(e.index, 'the index', 'idx_' + e.base)
             self.mod.obligation('partSelectOk {} {} {} {}'.format(
                 _arg(rng.msb), _arg(rng.lsb), _arg(idx), _arg(idx)), e.loc,
@@ -452,42 +510,12 @@ class _ExprLowering:
             raise unsupported(e.loc, 'dynamic select of {}, whose range does not end at 0'.format(
                 e.base))
         self.mod.obligation('rangeDesc {} {}'.format(_arg(rng.msb), _arg(rng.lsb)), e.loc,
-                            'the range of {} descends'.format(e.base))
+                            'the range of {} descends'.format(e.base), rng.frames)
         t_i, svt_i = self.value(e.index)
-        self.definedness(e, entry, svt_i)
+        self.mod.in_range(e, rng, 'read')
+        if rng.elem is not None:
+            return sc.ElemRead(rng.elem, svt_i.signed, entry.term, t_i)
         return sc.BitRead(svt_i.signed, entry.term, t_i)
-
-    def definedness(self, e, entry, svt_i):
-        """Record the obligation that the index of the dynamic read `e` selects a bit, in every
-        iteration of the loops around it.
-
-        `entry` is the `_Entry` of the name that `e` reads, and `svt_i` the type of the index.
-        The index may read only loop variables and parameters.
-        """
-        if not isinstance(svt_i.w, sc.WNum):
-            raise unsupported(e.loc, 'index of a symbolic width')
-        loops = self.loops
-        names = {lp.var: lp for lp in loops}
-
-        def env(name, loc):
-            if name in names:
-                return _Entry(sc.Lit('BitVec.ofNat 32 {}'.format(names[name].nat), sc.WNum(32)),
-                              _SVT(sc.WNum(32), True))
-            return self.mod.static_env(name, loc)
-        idx = _ExprLowering(self.mod, env, static=True)
-        try:
-            t, svt = idx.value(e.index)
-        except TranslationError as err:
-            raise unsupported(e.loc, 'dynamic read {}[...] whose index is not a function of '
-                              'loop variables and parameters ({}): its definedness obligation '
-                              'is not implemented'.format(e.base, err.message))
-        width = entry.term.ty.w
-        prop = 'inRange {} {} {} {}'.format(
-            sc.atom(width), svt.w.n, 'true' if svt.signed else 'false',
-            _arg(self.mod.closed_term(t)))
-        for lp in reversed(loops):
-            prop = '∀ {} : Nat, {} < {} → {}'.format(lp.nat, lp.nat, lp.count, prop)
-        self.mod.obligation(prop, e.loc, 'the read {}[...] selects a bit'.format(e.base))
 
 
 def _wmax(a, b):
@@ -549,15 +577,66 @@ def _truncate(t, w):
 
 @dataclasses.dataclass
 class _Loop:
-    """A loop around the expression being translated.
+    """A loop around the code being translated.
 
-    The obligations of the dynamic reads inside the loop quantify over its iterations. `var`
-    is the SystemVerilog name of the loop variable, `nat` the Lean name of the iteration index,
-    a `Nat`, in those obligations, and `count` the Lean term of the number of iterations.
+    The obligations of the code inside the loop quantify over its iterations. `var` is the
+    SystemVerilog name of the loop variable, `nat` the Lean name of the iteration index, a
+    `Nat`, in those obligations, and `count` the Lean term of the number of iterations.
+    `signed` says whether the loop variable is signed.
     """
     var: str
     nat: str
     count: str
+    signed: bool = True
+
+    def index(self):
+        """Return the Lean term of the loop variable in an obligation."""
+        return 'BitVec.ofNat 32 {}'.format(self.nat)
+
+
+@dataclasses.dataclass(frozen=True)
+class _Cond:
+    """A generate `if` around the code being translated.
+
+    The obligations of the code hold only if the condition, whose Lean term is `text`, has the
+    one-bit value `value`.
+    """
+    text: str
+    value: int
+
+
+@dataclasses.dataclass
+class _Generated:
+    """The drivers of a signal that is driven in generate blocks, or bit by bit.
+
+    `signals` are the names of the signals, more than one only if an `always_comb` block drives
+    them together, and `items` the generated items that hold the drivers, among others.
+    `frames` are the generate conditions around the items. `drivers` are the locations of the
+    drivers. `reads` are the signals that the drivers read, `recursive` tells whether they read
+    the signal they drive, and `loc` is the location of the first driver.
+    """
+    signals: tuple
+    items: tuple
+    drivers: set
+    frames: tuple
+    reads: set
+    recursive: bool
+    loc: object
+
+
+@dataclasses.dataclass
+class _Site:
+    """One driver of a signal in generated code.
+
+    `branches` are the generate `if`s around it that are outside any generate loop, each as
+    (`ir.GenIf`, whether the driver is in its `then` branch). `frames` are the frames around
+    it, and `position` is the Lean term of the bit or element that it drives, or None if it
+    drives the whole signal.
+    """
+    branches: tuple
+    frames: tuple
+    position: object
+    loc: object
 
 
 class _Builder:
@@ -645,6 +724,11 @@ class _ModuleLowering:
         self.accessors = set()
         self.prop_fields = []      # (field, Lean type, binder, description) of `Props`
         self.defs_tail = []
+        self.packages = []         # names of the packages whose items are used
+        self.frames = []           # the `_Loop`s and `_Cond`s around the code, outermost first
+        self.gen_conds = {}        # id of an `ir.GenIf` -> (definition of its condition, loops)
+        self.counts = {}           # id of a loop -> (definition of its iterations, loops)
+        self.scopes = {}           # name declared in a generate block -> the block's branches
         for it in pmod.items:
             if isinstance(it, ir.Instance):
                 self.names.used.add(_lean_ident(it.name))
@@ -728,7 +812,7 @@ class _ModuleLowering:
                     n, vt, self.closed_term(term)), loc, doc)
         return '{} p'.format(self.static_cache[key])
 
-    def obligation(self, prop, loc, why):
+    def obligation(self, prop, loc, why, frames=None):
         """Record a condition that the parameters must satisfy for the translation to be
         faithful.
 
@@ -736,14 +820,20 @@ class _ModuleLowering:
         every proposition about the module requires of the parameters. `loc` is the source
         location that the condition comes from, and `why` explains it to the reader. Duplicates
         are ignored.
+
+        The condition is required only if the generate blocks around the code that needs it
+        exist, and in every iteration of the loops around it. `frames` holds these conditions
+        and loops, and is `self.frames` if omitted.
         """
+        prop = _framed(prop, self.frames if frames is None else frames)
         if all(p != prop for p, _, _ in self.wf):
             self.wf.append((prop, loc, why))
 
     def static_env(self, name, loc):
         """Look up a name in an expression that must be static, such as a width.
 
-        Only parameters and local parameters are allowed, and reading a signal is an error.
+        Only parameters, local parameters and the constants of packages are allowed, and
+        reading a signal is an error.
         """
         if name in self.locals:
             return self.locals[name]
@@ -752,7 +842,169 @@ class _ModuleLowering:
         if name in self.signals:
             raise unsupported(loc, '{} is a signal, read where a static value is required'.format(
                 name))
+        if any(isinstance(f, _Loop) and f.var == name for f in self.frames):
+            raise unsupported(loc, '{} is a loop variable, read where a value that depends only on '
+                              'parameters is required'.format(name))
+        package = self.imported(name, loc)
+        if package is not None:
+            return package.constant(name, loc)
         raise invalid(loc, 'unknown name {}'.format(name))
+
+    # Packages ------------------------------------------------------------------------------
+
+    def imported(self, name, loc):
+        """Return the package that the module imports `name` from, a `_PackageLowering`, or None
+        if it imports no such name.
+
+        An import of the name itself, `pkg::name`, takes precedence over an import of a whole
+        package, `pkg::*`, as in SystemVerilog.
+        """
+        pairs = [imp.split('::') for imp in self.t.imports]
+        named = {pkg for pkg, item in pairs if item == name}
+        found = named or {pkg for pkg, item in pairs if item == '*' and
+                          self.tr.package(pkg, loc).declares(name)}
+        if len(found) > 1:
+            raise invalid(loc, '{} is imported from more than one package: {}'.format(
+                name, ', '.join(sorted(found))))
+        return self.use_package(found.pop(), loc) if found else None
+
+    def use_package(self, name, loc):
+        """Return the translation of the package called `name`, a `_PackageLowering`, and record
+        that this module uses it."""
+        package = self.tr.package(name, loc)
+        if name not in self.packages:
+            self.packages.append(name)
+        return package
+
+    def scoped(self, e):
+        """Return the `_Entry` of the package constant that `e`, an `ir.ScopedIdent`, reads."""
+        return self.use_package(e.package, e.loc).constant(e.name, e.loc)
+
+    def function(self, e):
+        """Look up the function that `e`, an `ir.FuncCall`, calls.
+
+        Return its Lean name, the types of its arguments and the type of its result.
+        """
+        package = self.use_package(e.package, e.loc) if e.package is not None else \
+            self.imported(e.name, e.loc)
+        if package is None:
+            raise unsupported(e.loc, 'call of {}, which is not a function of a package'.format(
+                e.name))
+        return package.function(e.name, e.loc)
+
+    # Loops and generate conditions ---------------------------------------------------------
+
+    def loop_def(self, base, e, make, ty, loc, doc):
+        """Define a value that depends on the parameters and on the loop variables that the
+        expression `e` reads.
+
+        The definition is a function of the parameters and of these variables, named from
+        `base`, of the Lean type `ty`. `make` builds the Lean text of its body from an
+        `_ExprLowering` that reads them. Return the name of the definition and the `_Loop`s
+        whose variables it takes, outermost first.
+        """
+        mentioned = set(_mentions(e))
+        inner = {f.var: f for f in self.frames if isinstance(f, _Loop) and f.var in mentioned}
+        loops = [f for f in self.frames if isinstance(f, _Loop) and inner.get(f.var) is f]
+        binder = {f.var: _lean_ident(f.var) if f.var not in _RESERVED and
+                  f.var not in self.sourcemap else f.var + '_' for f in loops}
+
+        def env(name, loc):
+            if name in binder:
+                return _Entry(sc.Var(binder[name], sc.TBv(sc.WNum(32))),
+                              _SVT(sc.WNum(32), inner[name].signed))
+            return self.static_env(name, loc)
+        body = make(_ExprLowering(self, env, static=True))
+        args = ''.join(' ({} : BitVec 32)'.format(binder[f.var]) for f in loops)
+        name = self.define(base, lambda n: 'def {} (p : Params){} : {} :=\n  {}'.format(
+            n, args, ty, body), loc, doc)
+        return name, loops
+
+    def up_count(self, s):
+        """Define the number of iterations of `s`, a loop that counts up (an `ir.ForUp` or an
+        `ir.GenFor`), and return the result of `loop_def`."""
+        if id(s) in self.counts:
+            return self.counts[id(s)]
+        cmp_signed = (isinstance(s, ir.GenFor) or not s.unsigned) and not s.cast
+
+        def make(el):
+            own = el.selftype(s.stop)
+            if not isinstance(own.w, sc.WNum) or own.w.n > 32:
+                raise unsupported(s.loc, 'loop bound {} wider than 32 bits, or of a symbolic '
+                                  'width'.format(_text(s.stop)))
+            sgn = cmp_signed and own.signed
+            return 'Op.forUpCount {} {}'.format('true' if sgn else 'false', _arg(
+                self.closed_term(el.gen(s.stop, sc.WNum(32), sgn))))
+        self.counts[id(s)] = self.loop_def(
+            'count_' + s.var, s.stop, make, 'Nat', s.loc,
+            'the iterations of the loop `for ({})` ({})'.format(s.header, s.loc))
+        return self.counts[id(s)]
+
+    def gen_cond(self, g):
+        """Define the condition of `g`, an `ir.GenIf`, and return the result of `loop_def`.
+
+        The definition is named after the block that the condition selects.
+        """
+        if id(g) not in self.gen_conds:
+            self.gen_conds[id(g)] = self.loop_def(
+                g.then.name or 'gen_if', g.cond, lambda el: self.closed_term(el.cond(g.cond)),
+                'BitVec 1', g.loc, 'The condition of the generate block `{}`, `{}` ({}): the block '
+                'exists if it is 1.'.format(g.then.name, _text(g.cond), g.loc))
+        return self.gen_conds[id(g)]
+
+    def cond_frame(self, g, branch):
+        """Return the `_Cond` of the `then` branch of `g`, an `ir.GenIf`, or of its `else` branch
+        if `branch` is false."""
+        name, loops = self.gen_cond(g)
+        return _Cond(_applied(name, loops), 1 if branch else 0)
+
+    def loop_frame(self, s):
+        """Return the `_Loop` of `s`, a loop that counts up."""
+        self.no_shadow(s.var, s.loc)
+        name, loops = self.up_count(s)
+        return _Loop(s.var, '{}\''.format(s.var), _applied(name, loops),
+                     isinstance(s, ir.GenFor) or not s.unsigned)
+
+    def no_shadow(self, name, loc):
+        """Refuse a loop variable or a local variable called `name` that hides a parameter, which
+        static expressions would read in its place."""
+        if name in self.params or name in self.locals:
+            raise unsupported(loc, '{} hides the parameter of the same name'.format(name))
+
+    def closed_index(self, e, base):
+        """Return the Lean term and the type of the index `e` of a select of `base`, as a function
+        of the parameters and of the iterations of the loops around it.
+
+        The index may read only loop variables and parameters. Obligations are stated about it.
+        """
+        names = {f.var: f for f in self.frames if isinstance(f, _Loop)}
+
+        def env(name, loc):
+            if name in names:
+                return _Entry(sc.Lit(names[name].index(), sc.WNum(32)),
+                              _SVT(sc.WNum(32), names[name].signed))
+            return self.static_env(name, loc)
+        try:
+            t, svt = _ExprLowering(self, env, static=True).value(e)
+        except TranslationError as err:
+            raise unsupported(e.loc, 'dynamic select {}[...] whose index is not a function of '
+                              'loop variables and parameters ({}): its definedness obligation '
+                              'is not implemented'.format(base, err.message))
+        if not isinstance(svt.w, sc.WNum):
+            raise unsupported(e.loc, 'index of a symbolic width')
+        return self.closed_term(t), svt
+
+    def in_range(self, e, rng, what):
+        """Record the obligation that the index of the select `e` exists in the range `rng`, in
+        every iteration of the loops around it.
+
+        `what` says whether the select is read or written.
+        """
+        index, svt = self.closed_index(e.index, e.base)
+        self.obligation('inRange {} {} {} {}'.format(
+            sc.atom(rng.count), svt.w.n, 'true' if svt.signed else 'false', _arg(index)), e.loc,
+            'the {} {}[...] selects {}'.format(what, e.base, 'a bit' if rng.elem is None else
+                                               'an element'))
 
     def is_static(self, e):
         """Return whether `e` only reads parameters and local parameters."""
@@ -793,15 +1045,16 @@ class _ModuleLowering:
         return self.static_def(t, base, getattr(e, 'loc', None), '{} `{}` ({})'.format(
             what, _text(e), getattr(e, 'loc', '')))
 
-    def static_count(self, e, loc):
-        """Return a Lean `Nat` term for the static count `e` of a replication.
+    def static_count(self, e, loc, what='replication count', why='a replication count'):
+        """Return a Lean `Nat` term for the static count `e` of a replication, or for another
+        size, which `what` and `why` name.
 
         This also records the obligation that the count is positive.
         """
         t, svt = self.static(e)
-        v = self.static_def(t, 'v', loc, 'replication count `{}`'.format(_text(e)))
+        v = self.static_def(t, 'v', loc, '{} `{}`'.format(what, _text(e)))
         nat = '({}).{}'.format(v, 'toInt.toNat' if svt.signed else 'toNat')
-        self.obligation('0 < {}'.format(nat), loc, 'a replication count is positive')
+        self.obligation('0 < {}'.format(nat), loc, '{} is positive'.format(why))
         return nat
 
     def slice_lo(self, dlsb, lsb):
@@ -835,18 +1088,39 @@ class _ModuleLowering:
                 None, 'The width of `{}`.'.format(sv))
         return sc.WRef('{} p'.format(self.width_cache[key]))
 
+    def array_width(self, count, elem, base, sv):
+        """Return the width of a packed array of `count` elements of width `elem`, written `sv` in
+        the source and declared as `base`."""
+        w = sc.wmul(count, elem)
+        if isinstance(w, sc.WNum):
+            return w
+        key = (count, elem)
+        if key not in self.width_cache:
+            self.width_cache[key] = self.define(
+                'W_' + base, lambda n: '@[irreducible] def {} (p : Params) : Nat :=\n  {}'.format(
+                    n, w.lean()), None, 'The width of `{}`.'.format(sv))
+        return sc.WRef('{} p'.format(self.width_cache[key]))
+
     # Types ---------------------------------------------------------------------------------
 
     def svtype(self, ts, what, base='x'):
         """Return the type of a declaration, as an `_SVT`, and its declared range.
 
-        `ts` is the declared data type, an `ir.TypeSpec`, such as `logic [W-1:0]`. The range is
+        `ts` is the declared data type, an `ir.TypeSpec`, such as `logic [W-1:0]`, or an
+        `ir.NamedType`, which must name an enumeration of a package. An enumeration has the type
+        of its base, so its values include those that no member has. The range is
         a `_Range`, or None for a type without one. `what` describes the declaration in
         messages, and `base` is the base of the names of the definitions of the bounds and the
         width.
         """
         if ts is None:
             raise unsupported(None, 'implicitly typed ' + what)
+        if isinstance(ts, ir.NamedType):
+            package = self.use_package(ts.package, ts.loc) if ts.package is not None else \
+                self.imported(ts.name, ts.loc)
+            if package is None:
+                raise unsupported(ts.loc, '{} of type {}'.format(what, ts.text))
+            return package.enum_type(ts.name, ts.loc), None
         if ts.keyword in _INT_TYPES:
             if ts.dims:
                 raise invalid(ts.loc, 'packed dimensions on ' + ts.keyword)
@@ -856,12 +1130,24 @@ class _ModuleLowering:
             signed = bool(ts.signed)
             if not ts.dims:
                 return _SVT(sc.WNum(1), signed), None
-            (m, l), = ts.dims
-            msb = self.static_bv32(m, 'the bound', 'msb_' + base)
-            lsb = self.static_bv32(l, 'the bound', 'lsb_' + base)
-            w = self.width_def(msb, lsb, base, '[{}:{}]'.format(_text(m), _text(l)))
-            return _SVT(w, signed), _Range(msb, lsb, lsb == '0#32')
+            elem = None
+            if len(ts.dims) == 2:
+                elem = self._range(*ts.dims[1], base + '_elem').count
+            rng = self._range(*ts.dims[0], base if elem is None else base + '_count')
+            if elem is None:
+                return _SVT(rng.count, signed), rng
+            w = self.array_width(rng.count, elem, base, ts.text)
+            return _SVT(w, signed), dataclasses.replace(rng, elem=elem)
         raise unsupported(ts.loc, '{} of type {}'.format(what, ts.text))
+
+    def _range(self, m, l, base):
+        """Return the `_Range` of the packed range `[m:l]`, whose definitions are named from
+        `base`."""
+        msb = self.static_bv32(m, 'the bound', 'msb_' + base)
+        lsb = self.static_bv32(l, 'the bound', 'lsb_' + base)
+        return _Range(msb, lsb, lsb == '0#32', self.width_def(
+            msb, lsb, base, '[{}:{}]'.format(_text(m), _text(l))), frames=tuple(
+                f for f in self.frames if isinstance(f, _Cond)))
 
     def width_ref(self, svt):
         """Describe the width of the type `svt` so that a parent module can refer to it.
@@ -897,10 +1183,12 @@ class _ModuleLowering:
         1. **Parameters.** The public parameters become the fields of `Params`, and the local
            parameters become definitions over `Params`.
         2. **Signals.** Ports and variables are declared with their types: a width, which is a
-           symbolic term given a named definition, and a signedness.
+           symbolic term given a named definition, and a signedness. Those that generate blocks
+           declare are included.
         3. **Static properties.** The properties of `initial` blocks read only parameters, and
            become predicates over `Params`.
-        4. **Drivers.** Continuous assignments, `always_comb` blocks and instances are ordered
+        4. **Drivers.** The drivers in generate blocks are grouped by the signal they drive.
+           These groups, continuous assignments, `always_comb` blocks and instances are ordered
            by the signals they read and write, so that each signal is driven before it is
            read.
         5. **Program.** The drivers, in that order, are translated into one chain of `let`
@@ -915,6 +1203,8 @@ class _ModuleLowering:
         t = self.t
         self._params()
         self._signals()
+        self._blocks(t.items, ())
+        self._check_scopes(t.items, ())
         items = [it for it in t.items if not isinstance(it, (ir.VarDecl, ir.Param))]
         ffs = [it for it in items if isinstance(it, ir.AlwaysFF)]
         for it in items:
@@ -923,8 +1213,11 @@ class _ModuleLowering:
                     self._static_prop(prop)
             elif isinstance(it, ir.ConcurrentProp):
                 self.untranslated.append(it)
+        generated = [it for it in items if isinstance(it, (ir.GenIf, ir.GenFor)) or
+                     (isinstance(it, ir.ContAssign) and not isinstance(it.lhs, ir.Ident))]
         drivers = [it for it in items if isinstance(it, (ir.ContAssign, ir.AlwaysComb,
-                                                         ir.Instance))]
+                                                         ir.Instance)) and it not in generated]
+        drivers += self._generated(generated)
         if ffs:
             return self._sequential(ffs, drivers)
         return self._combinational(drivers)
@@ -946,22 +1239,26 @@ class _ModuleLowering:
         locals_ = [p for p in self.t.params if p.local] + \
             [it for it in self.t.items if isinstance(it, ir.Param)]
         for prm in locals_:
-            if prm.default is None:
-                raise invalid(prm.loc, 'localparam {} without a value'.format(prm.name))
-            el = _ExprLowering(self, self.static_env, static=True)
-            if prm.type is None:
-                term, svt = el.value(prm.default)
-                if svt.w == _FILL:
-                    raise invalid(prm.loc, 'untyped localparam {} = {}'.format(
-                        prm.name, _text(prm.default)))
-            else:
-                svt, _ = self.svtype(prm.type, 'localparam {}'.format(prm.name), prm.name)
-                term = el.convert(prm.default, svt)
-            vt = sc.TBv(svt.w).lean()
-            name = self.define(
-                _lean_ident(prm.name), lambda n: 'def {} (p : Params) : {} :=\n  {}'.format(
-                    n, vt, self.closed_term(term)), prm.loc, '`{}` ({})'.format(prm.text, prm.loc))
-            self.locals[prm.name] = _Entry(sc.Lit('{} p'.format(name), svt.w), svt)
+            self._localparam(prm)
+
+    def _localparam(self, prm):
+        """Define the local parameter `prm` over the public parameters."""
+        if prm.default is None:
+            raise invalid(prm.loc, 'localparam {} without a value'.format(prm.name))
+        el = _ExprLowering(self, self.static_env, static=True)
+        if prm.type is None:
+            term, svt = el.value(prm.default)
+            if svt.w == _FILL:
+                raise invalid(prm.loc, 'untyped localparam {} = {}'.format(
+                    prm.name, _text(prm.default)))
+        else:
+            svt, _ = self.svtype(prm.type, 'localparam {}'.format(prm.name), prm.name)
+            term = el.convert(prm.default, svt)
+        vt = sc.TBv(svt.w).lean()
+        name = self.define(
+            _lean_ident(prm.name), lambda n: 'def {} (p : Params) : {} :=\n  {}'.format(
+                n, vt, self.closed_term(term)), prm.loc, '`{}` ({})'.format(prm.text, prm.loc))
+        self.locals[prm.name] = _Entry(sc.Lit('{} p'.format(name), svt.w), svt)
 
     def _signals(self):
         """Declare the ports and variables of the module."""
@@ -978,6 +1275,69 @@ class _ModuleLowering:
         svt, rng = self.svtype(ts, 'signal {}'.format(name), name)
         self.signals[name] = _Signal(name, kind, svt, rng, self.width_ref(svt), loc)
         return self.signals[name]
+
+    def _blocks(self, items, branches):
+        """Declare the signals and local parameters of the generate blocks in `items`.
+
+        They keep their names, as members of the module, so a name declared in a generate block
+        must not be declared elsewhere in the module. `branches` are the generate `if`s around
+        the items, each as (`ir.GenIf`, whether the items are in its `then` branch). Items that
+        are not translated inside a generate block, or inside a generate loop, are refused.
+        """
+        in_loop = any(isinstance(f, _Loop) for f in self.frames)
+        for it in items if self.frames else ():
+            if isinstance(it, (ir.VarDecl, ir.Param)):
+                if in_loop:
+                    raise unsupported(it.loc, 'declaration of {} in a generate loop'.format(
+                        it.name))
+                if it.name in self.signals or it.name in self.params or it.name in self.locals:
+                    raise unsupported(it.loc, '{} is declared in a generate block and elsewhere '
+                                      'in the module'.format(it.name))
+                if isinstance(it, ir.Param):
+                    self._localparam(it)
+                else:
+                    self._signal(it.name, 'var', it.type, it.loc)
+                self.scopes[it.name] = branches
+            elif isinstance(it, ir.ConcurrentProp):
+                self.untranslated.append(it)
+            elif isinstance(it, (ir.Instance, ir.Initial, ir.AlwaysFF)) or \
+                    (in_loop and isinstance(it, ir.AlwaysComb)):
+                what = {'Instance': 'instance', 'Initial': 'initial block', 'AlwaysFF': 'always_ff '
+                        'block', 'AlwaysComb': 'always_comb block'}[type(it).__name__]
+                raise unsupported(it.loc, '{} in a generate {}'.format(
+                    what, 'loop' if in_loop else 'block'))
+        for it in items:
+            if isinstance(it, ir.GenIf):
+                for block, branch in ((it.then, True), (it.els, False)):
+                    if block is not None:
+                        self.frames.append(self.cond_frame(it, branch))
+                        self._blocks(block.items, branches + ((it, branch),))
+                        self.frames.pop()
+            elif isinstance(it, ir.GenFor):
+                self.frames.append(self.loop_frame(it))
+                self._blocks(it.body.items, branches)
+                self.frames.pop()
+
+    def _check_scopes(self, items, branches):
+        """Check that names declared in a generate block are only used inside that block.
+
+        `items` and `branches` are as for `_blocks`.
+        """
+        for it in items:
+            here = it.cond if isinstance(it, ir.GenIf) else \
+                it.stop if isinstance(it, ir.GenFor) else it
+            for name in sorted(_names_in(here) & set(self.scopes)):
+                scope = self.scopes[name]
+                if len(scope) > len(branches) or any(
+                        a is not b or x != y for (a, x), (b, y) in zip(scope, branches)):
+                    raise invalid(it.loc, '{} is used outside the generate block that declares '
+                                  'it'.format(name))
+            if isinstance(it, ir.GenIf):
+                self._check_scopes(it.then.items, branches + ((it, True),))
+                if it.els is not None:
+                    self._check_scopes(it.els.items, branches + ((it, False),))
+            elif isinstance(it, ir.GenFor):
+                self._check_scopes(it.body.items, branches)
 
     def _static_prop(self, prop):
         """Translate a property of an `initial` block into a predicate over the parameters."""
@@ -1002,9 +1362,9 @@ class _ModuleLowering:
     def _deps(self, d):
         """Return the sets of module signals that the driver `d` reads and writes."""
         if isinstance(d, ir.ContAssign):
-            if not isinstance(d.lhs, ir.Ident):
-                raise unsupported(d.loc, 'continuous assignment to a select')
             return self._reads(d.rhs, set()), {d.lhs.name}
+        if isinstance(d, _Generated):
+            return d.reads - set(d.signals), set(d.signals)
         if isinstance(d, ir.Instance):
             child = self.tr.module(d.module, d.loc)
             ins = {x[0] for x in child.inputs}
@@ -1029,8 +1389,8 @@ class _ModuleLowering:
         out = set()
         if isinstance(node, ir.Block):
             local = local | {v.name for v in node.decls}
-        if isinstance(node, ir.ForDown):
-            out |= self._reads(node.start, local)
+        if isinstance(node, (ir.ForDown, ir.ForUp)):
+            out |= self._reads(node.start if isinstance(node, ir.ForDown) else node.stop, local)
             local = local | {node.var}
             out |= self._reads(node.body, local)
             return out
@@ -1062,7 +1422,7 @@ class _ModuleLowering:
             local = local | {v.name for v in node.decls}
             for s in node.stmts:
                 self._writes(s, local, out)
-        elif isinstance(node, ir.Assign):
+        elif isinstance(node, (ir.Assign, ir.ContAssign)):
             name = node.lhs.name if isinstance(node.lhs, ir.Ident) else node.lhs.base
             if name not in local:
                 out.add(name)
@@ -1070,8 +1430,82 @@ class _ModuleLowering:
             self._writes(node.then, local, out)
             if node.els is not None:
                 self._writes(node.els, local, out)
-        elif isinstance(node, ir.ForDown):
+        elif isinstance(node, (ir.ForDown, ir.ForUp, ir.GenFor)):
             self._writes(node.body, local | {node.var}, out)
+        elif isinstance(node, ir.GenBlock):
+            for x in node.items:
+                self._writes(x, local, out)
+        elif isinstance(node, ir.GenIf):
+            for x in (node.then, node.els):
+                self._writes(x, local, out)
+        elif isinstance(node, ir.AlwaysComb):
+            self._writes(node.body, local, out)
+
+    def _leaves(self, items, local=frozenset()):
+        """Return the continuous assignments and `always_comb` blocks among the generated `items`
+        and inside them, each with the names of the genvars around it."""
+        out = []
+        for it in items:
+            if isinstance(it, (ir.ContAssign, ir.AlwaysComb)):
+                out.append((it, local))
+            elif isinstance(it, ir.GenFor):
+                out += self._leaves(it.body.items, local | {it.var})
+            elif isinstance(it, ir.GenIf):
+                out += self._leaves(it.then.items, local)
+                out += self._leaves(it.els.items if it.els is not None else (), local)
+        return out
+
+    def _generated(self, items):
+        """Group the drivers in the generated `items` by the signal they drive, and return a
+        `_Generated` for each group.
+
+        The drivers of a signal may be spread over several generate blocks, each driving some of
+        its bits, so the program takes them together. The signals that an `always_comb` block
+        drives share a group.
+        """
+        groups = []         # [signals, reads, drivers]
+        for leaf, local in self._leaves(items):
+            if isinstance(leaf, ir.AlwaysComb):
+                reads, writes = self._deps(leaf)
+            else:
+                target = leaf.lhs.name if isinstance(leaf.lhs, ir.Ident) else leaf.lhs.base
+                reads, writes = self._reads(leaf.rhs, local), {target}
+                if isinstance(leaf.lhs, ir.BitSel):
+                    reads |= self._reads(leaf.lhs.index, local)
+            for w in sorted(writes):
+                if w not in self.signals:
+                    raise invalid(leaf.loc, 'assignment to {}, which is not a declared '
+                                  'signal'.format(w))
+            new = [sorted(writes), reads, [leaf]]
+            merged = []
+            for g in groups:
+                if set(g[0]) & set(new[0]):
+                    new = [g[0] + [w for w in new[0] if w not in g[0]], g[1] | new[1],
+                           g[2] + new[2]]
+                else:
+                    merged.append(g)
+            groups = merged + ([new] if new[0] else [])
+        out = []
+        for signals, reads, leaves in groups:
+            recursive = bool(reads & set(signals))
+            if recursive and any(isinstance(x, ir.AlwaysComb) for x in leaves):
+                raise unsupported(leaves[0].loc, 'the generated drivers of {} read each other, with an '
+                                  'always_comb block among them'.format(', '.join(signals)))
+            scopes = [self.scopes.get(s, ()) for s in signals]
+            scope = scopes[0]
+            for other in scopes[1:]:
+                n = 0
+                while n < min(len(scope), len(other)) and scope[n][0] is other[n][0] and \
+                        scope[n][1] == other[n][1]:
+                    n += 1
+                scope = scope[:n]
+            inside, frames = items, []
+            for g, branch in scope:
+                frames.append(self.cond_frame(g, branch))
+                inside = (g.then if branch else g.els).items
+            out.append(_Generated(tuple(signals), tuple(inside), {x.loc for x in leaves},
+                                  tuple(frames), reads, recursive, leaves[0].loc))
+        return out
 
     def _order(self, drivers):
         """Return the drivers in an order where each signal is driven before it is read.
@@ -1111,6 +1545,12 @@ class _ModuleLowering:
                     del pending[k]
                     break
             else:
+                for d, _, writes in pending:
+                    if isinstance(d, _Generated):
+                        raise unsupported(d.loc, 'combinational loop, or drivers in generate '
+                                          'blocks that read each other through several signals: '
+                                          '{}'.format(', '.join(sorted(
+                                              {w for _, _, ws in pending for w in ws}))))
                 raise invalid(pending[0][0].loc, 'combinational loop through {}'.format(
                     ', '.join(sorted({w for _, _, ws in pending for w in ws}))))
         for name, s in self.signals.items():
@@ -1183,6 +1623,8 @@ class _ModuleLowering:
             values[s.name] = b.bind(_lean_ident(s.name), el.convert(d.rhs, s.svt))
         elif isinstance(d, ir.AlwaysComb):
             _ProceduralLowering(self, b, values, runtime_props, names).block(d)
+        elif isinstance(d, _Generated):
+            _ProceduralLowering(self, b, values, runtime_props, names).generated(d)
         elif isinstance(d, ir.Instance):
             self._instance(d, b, values, runtime_props, names)
 
@@ -1310,8 +1752,9 @@ class _ModuleLowering:
         if len(ffs) != 1:
             raise unsupported(ffs[1].loc, 'more than one always_ff block')
         ff = ffs[0]
-        if any(isinstance(d, (ir.Instance, ir.AlwaysComb)) for d in drivers):
-            raise unsupported(ff.loc, 'a sequential module with instances or always_comb blocks')
+        if any(not isinstance(d, ir.ContAssign) for d in drivers):
+            raise unsupported(ff.loc, 'a sequential module with instances, always_comb blocks or '
+                              'drivers in generate blocks')
         regs = set()
         self._writes(ff.body, set(), regs)
         for r in regs:
@@ -1528,8 +1971,9 @@ class _ModuleLowering:
         return the `ModuleOut`."""
         header = ['/-', 'Generated by sv2lean from `{}` ({}). Do not edit.'.format(self.name,
                                                                                   self.t.loc), '-/']
-        imports = ['import SVCore'] + ['import {}'.format(self.tr.module(m, None).lean_module)
-                                       for m in self.deps]
+        imports = ['import SVCore'] + ['import {}'.format(self.tr.package(m, None).ns)
+                                       for m in self.packages if self.tr.package(m, None).defs]
+        imports += ['import {}'.format(self.tr.module(m, None).lean_module) for m in self.deps]
         parts = ['\n'.join(header), '\n'.join(imports),
                  '-- Generated code: a binding may be unused, e.g. a choice that no output reads.\n'
                  'set_option linter.unusedVariables false\n\nnamespace {}\n\nopen SVCore'.format(
@@ -1544,7 +1988,9 @@ class _ModuleLowering:
         defaults = {}
 
         def closed(name, loc):
-            raise invalid(loc, 'the default reads ' + name)
+            if name in self.params or name in self.locals or self.imported(name, loc) is None:
+                raise invalid(loc, 'the default reads ' + name)
+            return self.imported(name, loc).constant(name, loc)
         for prm, field, svt in self.param_fields:
             if prm.default is not None:
                 try:
@@ -1559,6 +2005,7 @@ class _ModuleLowering:
             choices=[(f, self.export_width(w), d) for f, _, w, d in self.choices],
             props=self.props, sequential=sequential, registers=registers, clock=clock,
             text='\n\n'.join(parts) + '\n', sourcemap=self.sourcemap, deps=list(self.deps),
+            packages=list(self.packages),
             untranslated=self.untranslated, ir=self.t, param_svts=self.param_svts,
             param_defaults=defaults,
             port_svts={s.name: s.svt for s in self.signals.values() if s.kind != 'var'},
@@ -1577,9 +2024,9 @@ def _convert_term(t, src, dst):
 
 
 class _ProceduralLowering:
-    """Translate an `always_comb` block into `let` bindings.
+    """Translate an `always_comb` block, or the drivers in generate blocks, into `let` bindings.
 
-    The block may hold blocking assignments, `if` statements, descending `for` loops and
+    The block may hold blocking assignments, `if` statements, `for` loops and
     immediate properties. A `_Scope` maps each variable to its current term, and a `_Builder`
     collects the bindings:
 
@@ -1587,10 +2034,16 @@ class _ProceduralLowering:
     - an `if` translates both branches from the same state, then binds a multiplexer for every
       variable whose terms differ;
     - the loop `for (int k = start; k >= 0; k--)` becomes an `Op.forDown` over the variables it
-      assigns, carried as a tuple, with a static number of iterations;
+      assigns, carried as a tuple, with a static number of iterations, and the loop
+      `for (int k = 0; k < stop; k++)` an `Op.forUp`;
     - a read of a variable that the block has not assigned yet reads its previous value, which
       becomes a *choice*: an extra input, independent in every instance (see [Procedural code
       and choices](../translation.md#procedural-code-and-choices)).
+
+    The drivers of a signal in generate blocks are translated in the same way, as if they were
+    one block of code that assigns the signal bit by bit: a generate `if` as an `if`, and a
+    generate loop as a loop. That is faithful as long as no bit has two drivers, which is an
+    obligation (see [Generate blocks](../translation.md#generate-blocks)).
     """
 
     def __init__(self, mod, builder, values, runtime_props, names):
@@ -1604,9 +2057,15 @@ class _ProceduralLowering:
         """
         self.mod, self.b, self.values = mod, builder, values
         self.runtime_props, self.names = runtime_props, names
-        self.loops = []
         self.scope = None
         self.choice_of = {}
+        # For drivers in generate blocks:
+        self.driven = None      # the `_Generated` being translated
+        self.own = {}           # the signal that its drivers read -> the value they read
+        self.branches = ()      # the generate `if`s around the code, outside any loop
+        self.sites = {}         # signal -> its `_Site`s
+        self.ranks = []         # (frames, position read, position driven)
+        self.unset = '`{}` before the block assigns it ({}): its previous value'
 
     def block(self, ac):
         """Translate an `always_comb` block.
@@ -1622,6 +2081,89 @@ class _ProceduralLowering:
         for name in written:
             self.values[name] = self.read(name, ac.loc)
 
+    def generated(self, d):
+        """Translate the drivers `d`, a `_Generated`, as one block of code.
+
+        If they read the signal that they drive, the block becomes the body of an `Op.settle`,
+        which starts from an arbitrary value. The obligations of the drivers are recorded.
+        """
+        self.driven = d
+        self.unset = 'the bits of `{}` that no driver assigns ({})'
+        self.mod.frames = list(d.frames)
+        self.scope = _Scope()
+        for name in d.signals:
+            self.scope.vars[name] = [self.mod.signals[name], _UNSET]
+            self.sites[name] = []
+        if d.recursive:
+            name, = d.signals
+            sig = self.mod.signals[name]
+            if sig.range is None:
+                raise invalid(d.loc, 'combinational loop through {}'.format(name))
+            self.unset = '`{}` before its drivers settle ({}): an arbitrary value'
+            init = self.choice(sig)
+            st = sc.Var(self.names.fresh(_lean_ident(name)), init.ty)
+            outer_b, self.b = self.b, _Builder(self.names)
+            self.own, self.scope.vars[name][1] = {name: st}, st
+            self.items(d.items)
+            body = self.b.wrap(self.scope.vars[name][1])
+            self.b = outer_b
+            self.values[name] = self.b.bind(_lean_ident(name), sc.Settle(
+                sig.range.count.lean(), init, st.name, body))
+        else:
+            self.items(d.items)
+            for name in d.signals:
+                self.values[name] = self.read(name, d.loc)
+        # Skipping a driver would leave its bits undefined, or give another driver's value.
+        assert {s.loc for sites in self.sites.values() for s in sites} == d.drivers
+        for name in d.signals:
+            self.one_driver(name)
+        if self.ranks:
+            self.mod.obligation('∃ rank : Nat → Nat,\n      ' + _conj(
+                _framed('rank ({}) < rank ({})'.format(r, w), frames)
+                for frames, r, w in self.ranks), d.loc,
+                'the drivers of {} form no combinational loop'.format(d.signals[0]))
+        self.mod.frames = []
+
+    def items(self, items):
+        """Translate the generated `items` that drive the signals being translated."""
+        for it in items:
+            writes = set()
+            self.mod._writes(it, set(), writes)
+            if writes & set(self.driven.signals):
+                self.stmt(it)
+
+    def site(self, name, position, loc):
+        """Record a driver of the signal `name`, at the Lean term `position`, or of the whole
+        signal if it is None."""
+        frames = tuple(self.mod.frames[len(self.driven.frames):])
+        if position is None and any(isinstance(f, _Loop) for f in frames):
+            raise unsupported(loc, 'assignment to the whole of {} in a generate loop'.format(name))
+        self.sites[name].append(_Site(self.branches, frames, position, loc))
+
+    def one_driver(self, name):
+        """Check that no bit or element of the signal `name` has two drivers.
+
+        Two drivers in different branches of a generate `if` never exist together. For the
+        others, an obligation says that each bit or element has a unique owner, which is a
+        driver together with the iterations of the loops around it.
+        """
+        sites = self.sites[name]
+        needed = any(isinstance(f, _Loop) for s in sites for f in s.frames)
+        for k, a in enumerate(sites):
+            for b in sites[:k]:
+                if any(g is h and x != y for g, x in a.branches for h, y in b.branches):
+                    continue
+                if a.position is None or b.position is None:
+                    raise invalid(a.loc, '{} has two drivers (also at {})'.format(name, b.loc))
+                needed = True
+        if not needed:
+            return
+        self.mod.obligation('∃ owner : Nat → List Nat,\n      ' + _conj(
+            _framed('owner ({}) = [{}]'.format(s.position, ', '.join(
+                [str(k)] + [f.nat for f in s.frames if isinstance(f, _Loop)])), s.frames)
+            for k, s in enumerate(x for x in sites if x.position is not None)), sites[0].loc,
+            'each bit or element of {} has one driver'.format(name))
+
     def env(self, name, loc):
         """Look up a name inside the block.
 
@@ -1629,6 +2171,9 @@ class _ProceduralLowering:
         the module.
         """
         slot = self.scope.find(name)
+        if name in self.own:
+            sig = slot[0]
+            return _Entry(self.own[name], sig.svt, sig.range, sig)
         if slot is not None:
             sig, _ = slot
             return _Entry(self.read(name, loc), sig.svt, sig.range, sig)
@@ -1656,14 +2201,13 @@ class _ProceduralLowering:
         field = self.mod.names.fresh(_lean_ident(sig.name))
         v = sc.Var(self.names.fresh('{}_prev'.format(sig.name)), sc.TBv(sig.svt.w))
         self.mod.choices.append((field, v.name, sig.svt.w,
-                                 '`{}` before the block assigns it ({}): its previous value'.format(
-                                     sig.name, sig.loc)))
+                                 self.unset.format(sig.name, sig.loc)))
         self.choice_of[sig.name] = v
         return v
 
     def el(self):
         """Return an expression translator for the current scope and loops."""
-        return _ExprLowering(self.mod, self.env, self.loops)
+        return _ExprLowering(self.mod, self.env)
 
     def stmt(self, s, top=False):
         """Translate a statement.
@@ -1675,6 +2219,7 @@ class _ProceduralLowering:
             outer = self.scope
             self.scope = _Scope(outer)
             for v in s.decls:
+                self.mod.no_shadow(v.name, v.loc)
                 svt, rng = self.mod.svtype(v.type, 'variable {}'.format(v.name), v.name)
                 self.scope.vars[v.name] = [_Signal(v.name, 'local', svt, rng,
                                                    self.mod.width_ref(svt), v.loc), _UNSET]
@@ -1685,12 +2230,22 @@ class _ProceduralLowering:
             if s.nonblocking:
                 raise unsupported(s.loc, 'nonblocking assignment in always_comb')
             self.assign(s)
-        elif isinstance(s, ir.If):
+        elif isinstance(s, ir.ContAssign):
+            self.assign(s)
+        elif isinstance(s, ir.AlwaysComb):
+            written = set()
+            self.mod._writes(s.body, set(), written)
+            for name in sorted(written):
+                self.site(name, None, s.loc)
+            self.stmt(s.body)
+        elif isinstance(s, (ir.If, ir.GenIf)):
             self.if_(s)
-        elif isinstance(s, ir.ForDown):
+        elif isinstance(s, (ir.ForDown, ir.ForUp, ir.GenFor)):
             self.loop(s)
+        elif isinstance(s, ir.GenBlock):
+            self.items(s.items)
         elif isinstance(s, ir.Prop):
-            if not top or self.loops:
+            if not top:
                 raise unsupported(s.loc, 'property inside a conditional or a loop')
             if s.flavor not in ('assert', 'assume', 'cover'):
                 raise unsupported(s.loc, 'property ' + s.flavor)
@@ -1704,23 +2259,30 @@ class _ProceduralLowering:
             raise unsupported(getattr(s, 'loc', None), 'statement {}'.format(type(s).__name__))
 
     def assign(self, s):
-        """Translate a blocking assignment, to a whole variable or to one bit of it."""
+        """Translate a blocking assignment, or a generated continuous assignment, to a whole
+        variable or to one bit or element of it."""
         lhs = s.lhs
         name = lhs.name if isinstance(lhs, ir.Ident) else lhs.base
         slot = self.scope.find(name)
         if slot is None:
             raise invalid(s.loc, 'assignment to {}, which the block does not own'.format(name))
         sig = slot[0]
+        generated = isinstance(s, ir.ContAssign)
+        if sig.kind == 'loopvar':
+            raise unsupported(s.loc, 'assignment to the loop variable {}'.format(name))
         el = self.el()
         if isinstance(lhs, ir.Ident):
+            if generated:
+                self.site(name, None, s.loc)
             slot[1] = self.b.bind(_lean_ident(name), el.convert(s.rhs, sig.svt))
             return
         # x[i] = rhs: a bit write; out of range it has no effect, as in SV.
         if sig.range is None:
             raise unsupported(s.loc, 'select of {}, which has no declared packed range'.format(
                 name))
-        rhs = el.convert(s.rhs, _SVT(sc.WNum(1), False))
-        if self.mod.is_static(lhs.index):
+        elem = sig.range.elem
+        rhs = el.convert(s.rhs, _SVT(sc.WNum(1) if elem is None else elem, False))
+        if elem is None and self.mod.is_static(lhs.index):
             idx = self.mod.static_bv32(lhs.index, 'the index', 'idx_' + name)
             t_i, signed = sc.Lit(idx, sc.WNum(32)), True
         else:
@@ -1729,9 +2291,18 @@ class _ProceduralLowering:
         if not sig.range.lsb_zero:
             raise unsupported(s.loc, 'bit write to {}, whose range does not end at 0'.format(name))
         self.mod.obligation('rangeDesc {} {}'.format(_arg(sig.range.msb), _arg(sig.range.lsb)),
-                            s.loc, 'the range of {} descends'.format(name))
+                            s.loc, 'the range of {} descends'.format(name), sig.range.frames)
+        if generated:
+            # The LRM allows no driver out of range, unlike a write in procedural code.
+            self.mod.in_range(lhs, sig.range, 'driver')
+            driven = _position(*self.mod.closed_index(lhs.index, name))
+            self.site(name, driven, s.loc)
+            for r in _selects(s.rhs, name) if name in self.own else ():
+                self.ranks.append((tuple(self.mod.frames[len(self.driven.frames):]), _position(
+                    *self.mod.closed_index(r.index, name)), driven))
         old = self.read(name, s.loc)
-        slot[1] = self.b.bind(_lean_ident(name), sc.BitWrite(signed, old, t_i, rhs))
+        slot[1] = self.b.bind(_lean_ident(name), (
+            sc.BitWrite if elem is None else sc.ElemWrite)(signed, old, t_i, rhs))
 
     def slots(self):
         """Return the name and slot of every variable in scope, innermost scope first."""
@@ -1751,18 +2322,23 @@ class _ProceduralLowering:
             slot[1] = value
 
     def if_(self, s):
-        """Translate an `if` statement.
+        """Translate an `if` statement, or a generate `if`.
 
         Both branches are translated. Each variable that ends up with different values in
         the two branches is then given a multiplexer that picks one by the condition.
         """
-        c = self.b.bind('cond', self.el().cond(s.cond))
+        if isinstance(s, ir.GenIf):
+            name, loops = self.mod.gen_cond(s)
+            c = sc.App(name, [sc.Lit('p', None)] + [self.scope.find(f.var)[1] for f in loops],
+                       sc.TBv(sc.WNum(1)))
+        else:
+            c = self.b.bind('cond', self.el().cond(s.cond))
         before = self.snapshot()
-        self.stmt(s.then)
+        self.branch(s, True)
         after_then = [(slot, slot[1]) for slot, _ in before]
         self.restore(before)
         if s.els is not None:
-            self.stmt(s.els)
+            self.branch(s, False)
         after_else = [(slot, slot[1]) for slot, _ in before]
         names = {id(slot): name for name, slot in self.slots()}
         for (slot, a), (_, b) in zip(after_then, after_else):
@@ -1775,12 +2351,24 @@ class _ProceduralLowering:
                 b = self.choice(slot[0])
             slot[1] = self.b.bind(_lean_ident(names.get(id(slot), slot[0].name)), sc.Mux(c, a, b))
 
-    def loop(self, s):
-        """Translate a descending `for` loop to a `forDown` term.
+    def branch(self, s, then):
+        """Translate the `then` branch of the `if` statement or generate `if` `s`, or its `else`
+        branch if `then` is false."""
+        body = s.then if then else s.els
+        if not isinstance(s, ir.GenIf):
+            self.stmt(body)
+            return
+        outer = self.branches
+        if not any(isinstance(f, _Loop) for f in self.mod.frames):
+            self.branches += ((s, then),)
+        self.mod.frames.append(self.mod.cond_frame(s, then))
+        self.stmt(body)
+        self.mod.frames.pop()
+        self.branches = outer
 
-        The loop state holds the outer variables that the loop body assigns. The number of
-        iterations is a Lean definition over the parameters.
-        """
+    def down_count(self, s):
+        """Define the number of iterations of the descending loop `s` and return its Lean
+        term."""
         start, svt = self.mod.static(s.start)
         if svt.w != sc.WNum(32):
             raise unsupported(s.loc, 'loop start that is not a 32-bit expression')
@@ -1791,7 +2379,24 @@ class _ProceduralLowering:
             'def {} (p : Params) : Nat :=\n  Op.forDownCount {}').format(
             n, _arg(start_t)), s.loc, 'the iterations of the loop `for ({})` ({})'.format(
                 s.header, s.loc))
-        count_t = '{} p'.format(count)
+        return '{} p'.format(count)
+
+    def loop(self, s):
+        """Translate a `for` loop to a `forDown` or `forUp` term, and a generate loop to a
+        `forUp` term.
+
+        The loop state holds the outer variables that the loop body assigns. The number of
+        iterations is a Lean definition over the parameters, and over the variables of the
+        loops around this one if the bound reads them.
+        """
+        self.mod.no_shadow(s.var, s.loc)
+        if isinstance(s, ir.ForDown):
+            count_t = self.down_count(s)
+            frame, node = _Loop(s.var, '{}\''.format(s.var), count_t), sc.ForDown
+        else:
+            frame, node = self.mod.loop_frame(s), sc.ForUp
+            name, loops = self.mod.up_count(s)
+            count_t = ' '.join([name, 'p'] + [self.scope.find(f.var)[1].name for f in loops])
         # The variables the loop carries: those it assigns that live outside it, in the order
         # in which the body first mentions them.
         body_written = set()
@@ -1806,20 +2411,20 @@ class _ProceduralLowering:
         outer_b = self.b
         self.b = _Builder(self.names)
         self.scope = _Scope(self.scope)
-        self.scope.vars[s.var] = [_Signal(s.var, 'loopvar', _SVT(sc.WNum(32), True), None,
+        self.scope.vars[s.var] = [_Signal(s.var, 'loopvar', _SVT(sc.WNum(32), frame.signed), None,
                                           ('num', 32), s.loc), k]
         for idx, n in enumerate(carried):
             slot = self.scope.parent.find(n)
             self.scope.vars[n] = [slot[0], self.b.bind(_lean_ident(n), sc.project(st, len(carried),
                                                                                    idx))]
-        self.loops.append(_Loop(s.var, '{}\''.format(s.var), count_t))
+        self.mod.frames.append(frame)
         self.stmt(s.body)
-        self.loops.pop()
+        self.mod.frames.pop()
         result = sc.tuple_term([self.scope.vars[n][1] for n in carried])
         body = self.b.wrap(result)
         self.scope = self.scope.parent
         self.b = outer_b
-        out = self.b.bind('s', sc.ForDown(count_t, sc.tuple_term(init), k.name, st.name, body))
+        out = self.b.bind('s', node(count_t, sc.tuple_term(init), k.name, st.name, body))
         for idx, n in enumerate(carried):
             slot = self.scope.find(n)
             slot[1] = self.b.bind(_lean_ident(n), sc.project(out, len(carried), idx))
@@ -1889,6 +2494,83 @@ class _NextStateLowering:
             type(s).__name__))
 
 
+def _applied(name, loops):
+    """Return the Lean term, in an obligation, of the definition called `name` that
+    `_ModuleLowering.loop_def` made and that takes the variables of `loops`."""
+    return ' '.join([name, 'p'] + ['({})'.format(f.index()) for f in loops])
+
+
+def _framed(prop, frames):
+    """Return the obligation `prop` as required of the code inside `frames`, a list of `_Loop`s
+    and `_Cond`s, outermost first.
+
+    It holds under every generate condition, and for every iteration of the loops that it or
+    these conditions mention.
+    """
+    for f in reversed(frames):
+        if isinstance(f, _Cond):
+            prop = '{} = {}#1 → {}'.format(f.text, f.value, prop)
+        elif re.search(r"(?<![\w'.]){}(?![\w'])".format(re.escape(f.nat)), prop):
+            prop = '∀ {} : Nat, {} < {} → {}'.format(f.nat, f.nat, f.count, prop)
+    return prop
+
+
+def _conj(props):
+    """Return the conjunction of the Lean propositions `props`, without repeating any."""
+    props = list(dict.fromkeys(props))
+    return props[0] if len(props) == 1 else ' ∧\n      '.join('({})'.format(x) for x in props)
+
+
+def _position(index, svt):
+    """Return the Lean term of the bit or element that the index `index`, of type `svt`,
+    selects."""
+    return 'position {} {}'.format('true' if svt.signed else 'false', _arg(index))
+
+
+def _selects(node, name):
+    """Return the selects of a bit or an element of the signal `name` in the expression `node`.
+
+    Any other read of the signal is refused.
+    """
+    if isinstance(node, (ir.Ident, ir.PartSel)) and \
+            (node.name if isinstance(node, ir.Ident) else node.base) == name:
+        raise unsupported(node.loc, 'a driver of {} in a generate block that reads more than a '
+                          'bit or an element of it'.format(name))
+    out = [node] if isinstance(node, ir.BitSel) and node.base == name else []
+    for x in _children(node):
+        out += _selects(x, name)
+    return out
+
+
+def _children(node):
+    """Return the nodes directly below `node`, a node of the AST or a tuple."""
+    if isinstance(node, tuple):
+        return [y for x in node for y in (_children(x) if isinstance(x, tuple) else [x])
+                if type(y).__module__ == ir.__name__]
+    if type(node).__module__ != ir.__name__:
+        return []
+    return _children(tuple(getattr(node, f.name) for f in dataclasses.fields(node)))
+
+
+def _names_in(node, hidden=frozenset()):
+    """Return the names that `node` mentions, including in types, except those in `hidden` and
+    those that `node` declares itself, i.e. local variables and loop variables."""
+    out = set()
+    if isinstance(node, ir.Ident):
+        out.add(node.name)
+    elif isinstance(node, (ir.BitSel, ir.PartSel)):
+        out.add(node.base)
+    elif isinstance(node, ir.Block):
+        hidden = hidden | {v.name for v in node.decls}
+    out -= hidden
+    if isinstance(node, (ir.ForDown, ir.ForUp, ir.GenFor)):
+        bound = node.start if isinstance(node, ir.ForDown) else node.stop
+        return _names_in(bound, hidden) | _names_in(node.body, hidden | {node.var})
+    for x in _children(node):
+        out |= _names_in(x, hidden)
+    return out
+
+
 def _mentions(node):
     """Return the names that `node` reads or assigns, in source order.
 
@@ -1938,6 +2620,15 @@ def _text(e):
     if isinstance(e, ir.Cast):
         to = e.to if isinstance(e.to, str) else e.to.text
         return "{}'({})".format(to, _text(e.x))
+    if isinstance(e, ir.SizeCast):
+        return "{}'({})".format(_paren(e.size), _text(e.x))
+    if isinstance(e, ir.Clog2):
+        return '$clog2({})'.format(_text(e.x))
+    if isinstance(e, ir.FuncCall):
+        return '{}{}({})'.format(e.package + '::' if e.package else '', e.name,
+                                 ', '.join(_text(x) for x in e.args))
+    if isinstance(e, ir.ScopedIdent):
+        return '{}::{}'.format(e.package, e.name)
     return '?'
 
 
@@ -1945,7 +2636,164 @@ def _paren(e):
     """Return `_text(e)`, in parentheses unless `e` is an atom such as a name."""
     s = _text(e)
     return s if isinstance(e, (ir.Ident, ir.IntLit, ir.Fill, ir.BitSel, ir.PartSel, ir.Concat,
-                               ir.Cast)) else '(' + s + ')'
+                               ir.Cast, ir.SizeCast, ir.Clog2, ir.FuncCall,
+                               ir.ScopedIdent)) else '(' + s + ')'
+
+
+class _PackageLowering(_ModuleLowering):
+    """Translate the items of a package that the translated modules use, in the namespace
+    `Gen.<package>`.
+
+    An enumeration gives a constant for each of its members that is used, and a function gives
+    a Lean function. The items have no parameters, so their widths must be numbers and they may
+    have no obligations. The package is read as a whole, but the items that nothing uses are not
+    translated, so the Lean module does not depend on them.
+    """
+
+    def __init__(self, translator, name):
+        """Read the package called `name` and prepare its translation."""
+        super().__init__(translator, ir.ParametricModule(name, None, '', [], [], [], []))
+        self.ast = translator.reader.package(name)
+        self.declared = {}         # name -> the AST of the item that declares it
+        for item in self.ast.items:
+            if isinstance(item, ir.UnsupportedItem):
+                names = item.names
+            elif isinstance(item, ir.EnumType):
+                names = (item.name,) + tuple(m for m, _ in item.members)
+            else:
+                names = (item.name,)
+            self.declared.update(dict.fromkeys(names, item))
+        self.constants, self.functions, self.active = {}, {}, []
+
+    def declares(self, name):
+        """Return whether the package declares an item called `name`."""
+        return name in self.declared
+
+    def item(self, name, kind, what, loc):
+        """Return the AST of the item that declares `name`, which must be of the class `kind`,
+        i.e. `what`. An item that is not supported is refused here, where it is used."""
+        if not self.declares(name):
+            raise invalid(loc, 'package {} declares no {}'.format(self.name, name))
+        item = self.declared[name]
+        if isinstance(item, ir.UnsupportedItem):
+            raise unsupported(item.loc, item.message)
+        if not isinstance(item, kind):
+            raise unsupported(loc, '{}::{} is not {}'.format(self.name, name, what))
+        return item
+
+    def define(self, base, text_fn, loc, doc):
+        """Refuse a definition for an expression inside an item, which has no parameters to
+        depend on."""
+        raise unsupported(loc, 'width, bound or count in package {} that is not a literal'.format(
+            self.name))
+
+    def obligation(self, prop, loc, why, frames=None):
+        """Refuse an obligation, which an item of a package cannot state."""
+        raise unsupported(loc, 'expression in package {} with an obligation: {}'.format(
+            self.name, why))
+
+    def use_package(self, name, loc):
+        """Return the translation of the package called `name`, which this one uses."""
+        return self if name == self.name else super().use_package(name, loc)
+
+    def imported(self, name, loc):
+        """Return this package if it declares `name`."""
+        return self if self.declares(name) else None
+
+    def static_env(self, name, loc):
+        """Look up the constant called `name`."""
+        return self.constant(name, loc)
+
+    def _add(self, name, text, loc, doc):
+        """Add the Lean definition `text` of the item called `name`."""
+        self.defs.append((name, '/-- {} -/\n{}'.format(doc, text), loc))
+        self.sourcemap[name] = str(loc)
+
+    def enum_type(self, name, loc):
+        """Return the type of the enumeration called `name`, an `_SVT`, which is its base
+        type."""
+        enum = self.item(name, ir.EnumType, 'an enumeration', loc)
+        if name != enum.name:
+            raise invalid(loc, '{}::{} is not a type'.format(self.name, name))
+        return self.svtype(enum.base, 'enumeration {}'.format(name))[0]
+
+    def constant(self, name, loc):
+        """Return the `_Entry` of the enumeration member called `name`, and define it if this is
+        its first use."""
+        if name in self.constants:
+            return self.constants[name]
+        enum = self.item(name, ir.EnumType, 'a member of an enumeration', loc)
+        names = [m for m, _ in enum.members]
+        if name not in names:
+            raise invalid(loc, '{}::{} is a type, not a value'.format(self.name, name))
+        svt = self.enum_type(enum.name, loc)
+        k = names.index(name)
+        value = enum.members[k][1]
+        if value is not None:
+            term = _ExprLowering(self, self.static_env, static=True).convert(value, svt)
+        elif k == 0:
+            term = sc.Const(svt.w, 0)
+        else:
+            term = sc.Op2('add', self.constant(names[k - 1], loc).term, sc.Const(svt.w, 1))
+        self._add(_lean_ident(name), 'def {} : {} :=\n  {}'.format(
+            _lean_ident(name), sc.TBv(svt.w).lean(), self.closed_term(term)), enum.loc,
+            'The member `{}` of `{}` ({}).'.format(name, enum.name, enum.loc))
+        self.constants[name] = _Entry(sc.Lit('{}.{}'.format(self.ns, _lean_ident(name)), svt.w),
+                                      svt)
+        return self.constants[name]
+
+    def function(self, name, loc=None):
+        """Return the Lean name of the function called `name`, the types of its arguments and the
+        type of its result, and define it if this is its first use.
+
+        With an `ir.FuncCall`, look up the function that it calls, as in a module.
+        """
+        if isinstance(name, ir.FuncCall):
+            return super().function(name)
+        if name in self.functions:
+            return self.functions[name]
+        if name in self.active:
+            raise unsupported(loc, 'recursive function {}'.format(name))
+        self.active.append(name)
+        fn = self.item(name, ir.Function, 'a function', loc)
+        ret = self.svtype(fn.type, 'the result of {}'.format(name))[0]
+        args = {}
+        for arg, ts in fn.args:
+            svt, rng = self.svtype(ts, 'argument {}'.format(arg))
+            args[arg] = _Entry(sc.Var(_lean_ident(arg), sc.TBv(svt.w)), svt, rng)
+        el = _ExprLowering(self, lambda n, at: args[n] if n in args else self.static_env(n, at))
+
+        def result(stmts):
+            if not stmts:
+                raise unsupported(fn.loc, 'function {} that may end without a `return`'.format(
+                    name))
+            s, rest = stmts[0], stmts[1:]
+            if isinstance(s, ir.Block):
+                return result(s.stmts + rest)
+            if isinstance(s, ir.Return):
+                return el.convert(s.value, ret)
+            return sc.Mux(el.cond(s.cond), result((s.then,) + rest),
+                          result(((s.els,) if s.els is not None else ()) + rest))
+        body = sc.program(result(fn.body), indent=2)
+        self._add(_lean_ident(name), 'def {}{} : {} :=\n{}'.format(
+            _lean_ident(name), ''.join(' ({} : {})'.format(e.term.name, e.term.ty.lean())
+                                       for e in args.values()), sc.TBv(ret.w).lean(), body),
+            fn.loc, 'The function `{}` ({}).'.format(name, fn.loc))
+        self.active.pop()
+        self.functions[name] = ('{}.{}'.format(self.ns, _lean_ident(name)),
+                                [e.svt for e in args.values()], ret)
+        return self.functions[name]
+
+    def text(self):
+        """Return the text of the Lean module of the package."""
+        imports = ['import SVCore'] + ['import {}'.format(self.tr.package(m, None).ns)
+                                       for m in self.packages]
+        return '\n\n'.join([
+            '/-\nGenerated by sv2lean from the package `{}` ({}), of which it holds the items that '
+            'the\ntranslated modules use. Do not edit.\n-/'.format(
+                self.name, self.ast.loc),
+            '\n'.join(imports), 'namespace {}\n\nopen SVCore'.format(self.ns)] +
+            [text for _, text, _ in self.defs] + ['end {}'.format(self.ns)]) + '\n'
 
 
 class Translator:
@@ -1957,6 +2805,7 @@ class Translator:
         """
         self.reader = reader
         self.done, self.active = {}, []
+        self.used_packages = {}
 
     def module(self, name, loc):
         """Translate the module called `name` and return its
@@ -1985,6 +2834,22 @@ class Translator:
             self.active.pop()
         self.done[name] = out
         return out
+
+    def package(self, name, loc):
+        """Return the translation of the package called `name`, which holds the items that the
+        modules translated so far use.
+
+        `loc` is where the package is used, for error messages.
+        """
+        if name not in self.used_packages:
+            if name not in self.reader.src.packages:
+                raise invalid(loc, 'package {} is not declared in the sources'.format(name))
+            self.used_packages[name] = _PackageLowering(self, name)
+        return self.used_packages[name]
+
+    def packages(self):
+        """Return the translated packages of which an item is used, by name."""
+        return [p for _, p in sorted(self.used_packages.items()) if p.defs]
 
     def order(self):
         """Return the translated modules, each after those it instantiates.

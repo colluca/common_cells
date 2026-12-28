@@ -1,12 +1,12 @@
 # Copyright 2026 ETH Zurich and University of Bologna.
 # Solderpad Hardware License, Version 0.51, see LICENSE for details.
 # SPDX-License-Identifier: SHL-0.51
-"""Parse SystemVerilog sources with slang and build an AST of each module that keeps its
-parameters.
+"""Parse SystemVerilog sources with slang and build an AST of each module, which keeps its
+parameters, and of each package.
 
 [`Sources`][sv2lean.slang_source.Sources] parses the files into slang's syntax trees and finds
 the modules and packages they declare. [`Reader`][sv2lean.slang_source.Reader] then builds the
-AST of a module from its syntax tree.
+AST of a module or a package from its syntax tree.
 """
 
 import shlex
@@ -16,7 +16,8 @@ import pyslang
 from pyslang import driver, parsing, syntax
 
 from . import parametric_ir as ir
-from .diagnostics import INPUT, INVALID, Loc, TranslationError, invalid, unsupported
+from .diagnostics import INPUT, INVALID, UNSUPPORTED, Loc, TranslationError, invalid, \
+    unsupported
 
 SK = syntax.SyntaxKind
 
@@ -170,7 +171,7 @@ _BINARY = {
     SK.InequalityExpression: '!=', SK.LessThanExpression: '<',
     SK.LessThanEqualExpression: '<=', SK.GreaterThanExpression: '>',
     SK.GreaterThanEqualExpression: '>=', SK.LogicalAndExpression: '&&',
-    SK.LogicalOrExpression: '||'}
+    SK.LogicalOrExpression: '||', SK.MultiplyExpression: '*', SK.PowerExpression: '**'}
 _UNARY = {
     SK.UnaryBitwiseNotExpression: '~', SK.UnaryLogicalNotExpression: '!',
     SK.UnaryMinusExpression: '-', SK.UnaryPlusExpression: '+',
@@ -199,7 +200,7 @@ class Reader:
     """
 
     def __init__(self, sources):
-        """Create a reader for the modules declared in `sources`, of type
+        """Create a reader for the modules and packages declared in `sources`, of type
         [`Sources`][sv2lean.slang_source.Sources].
         """
         self.src = sources
@@ -235,6 +236,98 @@ class Reader:
             body += self._member(member, has_param_list=hdr.parameters is not None)
         return ir.ParametricModule(name, loc, str(loc.file), imports, params, ports, body)
 
+    # Packages ---------------------------------------------------------------------------
+
+    def package(self, name):
+        """Build the AST of the package called `name` and return it.
+
+        It has a node for every item of the package. An item that is not supported does not stop
+        the translation here, but becomes an
+        [`UnsupportedItem`][sv2lean.parametric_ir.UnsupportedItem], which stops it if the
+        design uses the item.
+        """
+        node = self.src.packages[name]
+        loc = self._loc(node)
+        items = []
+        for member in node.members:
+            if member.kind == SK.EmptyMember:
+                continue
+            try:
+                items.append(self._package_item(member))
+            except TranslationError as e:
+                if e.kind != UNSUPPORTED:
+                    raise
+                items.append(ir.UnsupportedItem(e.loc, self._declared_names(member), e.message))
+        return ir.Package(name, loc, str(loc.file), items)
+
+    def _declared_names(self, node):
+        """Return the names that an item of a package declares, given its syntax node."""
+        if node.kind == SK.FunctionDeclaration:
+            return (_text(node.prototype.name),)
+        if node.kind == SK.TypedefDeclaration:
+            members = _items(node.type.members) if node.type.kind == SK.EnumType else []
+            return (node.name.valueText,) + tuple(d.name.valueText for d in members)
+        if node.kind == SK.ParameterDeclarationStatement:
+            return tuple(d.name.valueText for d in _items(node.parameter.declarators))
+        return ()
+
+    def _package_item(self, node):
+        """Build the AST of an item of a package, an enumeration or a function, from its syntax
+        node."""
+        loc = self._loc(node)
+        if node.kind == SK.TypedefDeclaration and node.type.kind == SK.EnumType:
+            e = node.type
+            if (node.dimensions and len(_items(node.dimensions))) or \
+                    (e.dimensions and len(_items(e.dimensions))):
+                raise unsupported(loc, 'dimensions on the enumeration ' + node.name.valueText)
+            base = self._type(e.baseType) if e.baseType is not None else None
+            if base is None or not isinstance(base, ir.TypeSpec) or not base.keyword:
+                raise unsupported(loc, 'enumeration {} without a base type'.format(
+                    node.name.valueText))
+            members = []
+            for d in _items(e.members):
+                if d.dimensions and len(_items(d.dimensions)):
+                    raise unsupported(self._loc(d), 'range of enumeration members')
+                members.append((d.name.valueText, self._expr(d.initializer.expr)
+                                if d.initializer is not None else None))
+            return ir.EnumType(loc, node.name.valueText, base, tuple(members))
+        if node.kind == SK.FunctionDeclaration:
+            return self._function(node, _text(node.prototype.name), loc)
+        raise unsupported(loc, 'package item {} ({}): only enumerations and functions are '
+                          'translated'.format(', '.join(self._declared_names(node)),
+                                              _kind_name(node)))
+
+    def _function(self, node, name, loc):
+        proto = node.prototype
+        args = []
+        for a in _items(proto.portList.ports) if proto.portList is not None else []:
+            if a.kind != SK.FunctionPort or a.dataType is None or \
+                    (_present(a.direction) and a.direction.valueText != 'input') or \
+                    (a.declarator.dimensions and len(_items(a.declarator.dimensions))) or \
+                    a.declarator.initializer is not None:
+                raise unsupported(self._loc(a), 'function argument ' + _text(a))
+            args.append((a.declarator.name.valueText, self._type(a.dataType)))
+        body = tuple(self._function_stmt(s) for s in _items(node.items))
+        return ir.Function(loc, name, self._type(proto.returnType), tuple(args), body)
+
+    def _function_stmt(self, s):
+        """Build the AST of a statement of a function, which computes its result with `if` and
+        `return` only."""
+        loc = self._loc(s)
+        if s.kind == SK.SequentialBlockStatement:
+            return ir.Block(loc, (), tuple(self._function_stmt(x) for x in _items(s.items)))
+        if s.kind == SK.ReturnStatement and s.returnValue is not None:
+            return ir.Return(loc, self._expr(s.returnValue))
+        if s.kind == SK.ConditionalStatement and not _present(s.uniqueOrPriority):
+            conds = _items(s.predicate.conditions)
+            if len(conds) == 1 and conds[0].matchesClause is None:
+                els = self._function_stmt(s.elseClause.clause) if s.elseClause is not None \
+                    else None
+                return ir.If(loc, self._expr(conds[0].expr), self._function_stmt(s.statement),
+                             els)
+        raise unsupported(loc, 'statement in a function other than `if` and `return`: {}'.format(
+            _text(s)[:80]))
+
     # Declarations -----------------------------------------------------------------------
 
     def _params(self, decl, local):
@@ -248,7 +341,8 @@ class Reader:
             if d.dimensions and len(_items(d.dimensions)):
                 raise unsupported(self._loc(d), 'unpacked parameter dimensions')
             default = self._expr(d.initializer.expr) if d.initializer is not None else None
-            if typ is not None and not typ.keyword and not typ.dims and typ.signed is None:
+            if isinstance(typ, ir.TypeSpec) and not typ.keyword and not typ.dims and \
+                    typ.signed is None:
                 typ_ = None     # no type at all: implicitly typed
             else:
                 typ_ = typ
@@ -260,7 +354,8 @@ class Reader:
         """Build the AST of a data type, such as `logic signed [W-1:0]`, from its node in
         slang's syntax tree. Return None if there is no type.
 
-        Only integral types with at most one packed dimension are supported.
+        Only integral types with at most two packed dimensions are supported, and the name of
+        a type, which a package may declare.
         """
         if node is None:
             return None
@@ -270,6 +365,11 @@ class Reader:
             keyword = _INTEGRAL[node.kind]
         elif node.kind == SK.ImplicitType:
             keyword = ''
+        elif node.kind == SK.NamedType and node.name.kind == SK.IdentifierName:
+            return ir.NamedType(loc, None, node.name.identifier.valueText, _text(node))
+        elif node.kind == SK.NamedType and self._scoped(node.name):
+            package, name = self._scoped(node.name)
+            return ir.NamedType(loc, package, name, _text(node))
         else:
             raise unsupported(loc, 'data type {} ({})'.format(_text(node), _kind_name(node)))
         signed = None
@@ -282,11 +382,19 @@ class Reader:
                     spec.selector.kind != SK.SimpleRangeSelect:
                 raise unsupported(self._loc(dim), 'packed dimension {}'.format(_text(dim)))
             dims.append((self._expr(spec.selector.left), self._expr(spec.selector.right)))
-        if len(dims) > 1:
-            raise unsupported(loc, 'multiple packed dimensions')
+        if len(dims) > 2:
+            raise unsupported(loc, 'more than two packed dimensions')
         if dims and keyword in ('int', 'integer', 'byte', 'shortint', 'longint'):
             raise invalid(loc, 'packed dimensions on {}'.format(keyword))
         return ir.TypeSpec(loc, keyword, signed, tuple(dims), _text(node))
+
+    def _scoped(self, name):
+        """Return the package and the item that `name`, a node of slang's syntax tree, refers to
+        if it is written `package::item`, else None."""
+        if name.kind == SK.ScopedName and name.separator.valueText == '::' and \
+                name.left.kind == SK.IdentifierName and name.right.kind == SK.IdentifierName:
+            return name.left.identifier.valueText, name.right.identifier.valueText
+        return None
 
     def _ports(self, ports, loc):
         if ports is None:
@@ -316,7 +424,7 @@ class Reader:
             if p.declarator.initializer is not None:
                 raise unsupported(self._loc(p), 'port with a default value')
             typ = self._type(h.dataType)
-            if typ.keyword == '':
+            if isinstance(typ, ir.TypeSpec) and typ.keyword == '':
                 typ = ir.TypeSpec(typ.loc, 'logic', typ.signed, typ.dims, typ.text)
             out.append(ir.Port(self._loc(p), p.declarator.name.valueText, direction, typ))
         return out
@@ -336,7 +444,7 @@ class Reader:
             if m.netType.valueText != 'wire' or m.strength is not None or m.delay is not None:
                 raise unsupported(loc, 'net declaration ' + _text(m))
             typ = self._type(m.type)
-            if typ.keyword == '':
+            if isinstance(typ, ir.TypeSpec) and typ.keyword == '':
                 typ = ir.TypeSpec(typ.loc, 'logic', typ.signed, typ.dims, typ.text)
             out = []
             for d in _items(m.declarators):
@@ -368,6 +476,13 @@ class Reader:
             return [self._initial(m)]
         if k == SK.HierarchyInstantiation:
             return self._instances(m)
+        if k == SK.GenerateRegion:
+            return [x for y in m.members for x in self._member(y, has_param_list)]
+        if k == SK.IfGenerate:
+            els = self._gen_block(m.elseClause.clause) if m.elseClause is not None else None
+            return [ir.GenIf(loc, self._expr(m.condition), self._gen_block(m.block), els)]
+        if k == SK.LoopGenerate:
+            return [self._gen_for(m)]
         if k in (SK.AssertPropertyStatement, SK.AssumePropertyStatement,
                  SK.CoverPropertyStatement):
             raise unsupported(loc, 'concurrent property ' + _text(m))
@@ -379,6 +494,53 @@ class Reader:
                       SK.CoverPropertyStatement: 'cover'}.get(st.kind, _kind_name(st))
             return [ir.ConcurrentProp(loc, flavor, label, _text(m))]
         raise unsupported(loc, 'module item {} ({})'.format(_kind_name(m), _text(m)[:80]))
+
+    def _gen_block(self, m):
+        """Build the AST of a branch or a loop body of a generate construct. A single item without
+        `begin` and `end` is a block of its own."""
+        loc = self._loc(m)
+        if m.kind != SK.GenerateBlock:
+            return ir.GenBlock(loc, '', tuple(self._member(m, True)))
+        name = m.beginName.name.valueText if m.beginName is not None else \
+            m.label.name.valueText if m.label is not None else ''
+        return ir.GenBlock(loc, name, tuple(x for y in m.members for x in self._member(y, True)))
+
+    def _gen_for(self, m):
+        loc = self._loc(m)
+        header = '{}{} = {}; {}; {}'.format(
+            'genvar ' if _present(m.genvar) else '', m.identifier.valueText,
+            _text(m.initialExpr), _text(m.stopExpr), _text(m.iterationExpr))
+        up = self._up(m.identifier.valueText, m.initialExpr, m.stopExpr, m.iterationExpr)
+        if not _present(m.genvar) or up is None:
+            raise unsupported(loc, 'generate loop header ({}): only `for (genvar k = 0; k < '
+                                   'stop; k++)` is translated'.format(header))
+        cast, stop = up
+        return ir.GenFor(loc, m.identifier.valueText, cast, stop, self._gen_block(m.block),
+                         header)
+
+    def _up(self, var, start, stop, step):
+        """Match the header of a loop that counts `var` up from 0 by 1 while it is less than a
+        bound.
+
+        Return whether the comparison casts `var` to unsigned, and the bound, or None if the
+        header has another form. The bound must not read `var`.
+        """
+        def is_var(e):
+            while e.kind == SK.ParenthesizedExpression:
+                e = e.expression
+            return e.kind == SK.IdentifierName and e.identifier.valueText == var
+        if start.kind != SK.IntegerLiteralExpression or start.literal.valueText != '0' or \
+                stop.kind != SK.LessThanExpression or \
+                step.kind not in (SK.PostincrementExpression, SK.UnaryPreincrementExpression) or \
+                not is_var(step.operand):
+            return None
+        cast = stop.left.kind == SK.SignedCastExpression and \
+            stop.left.signing.valueText == 'unsigned' and is_var(stop.left.inner)
+        if not cast and not is_var(stop.left):
+            return None
+        if any(tok.valueText == var for tok in _tokens(stop.right)):
+            return None
+        return cast, self._expr(stop.right)
 
     def _vars(self, m):
         if m.modifiers and len(m.modifiers):
@@ -526,8 +688,12 @@ class Reader:
         if action is not None:
             parts = [action.statement] + ([action.elseClause.clause]
                                           if action.elseClause is not None else [])
-            for part in parts:
+            while parts:
+                part = parts.pop(0)
                 if part is None or part.kind == SK.EmptyStatement:
+                    continue
+                if part.kind == SK.SequentialBlockStatement:
+                    parts = _items(part.items) + parts
                     continue
                 if part.kind == SK.ExpressionStatement and \
                         part.expr.kind == SK.InvocationExpression and \
@@ -544,15 +710,17 @@ class Reader:
     def _for(self, s):
         """Build the AST of a `for` loop from its node in slang's syntax tree.
 
-        Only loops of the form `for (int k = start; k >= 0; k--) body` are supported, and
-        the body must not assign `k`.
+        Only loops of the forms `for (int k = start; k >= 0; k--) body` and
+        `for (int k = 0; k < stop; k++) body` are supported, the second also with an
+        `int unsigned k`. The body must not assign `k`, which the
+        [`Translator`][sv2lean.lower.Translator] checks.
         """
         loc = self._loc(s)
         header = '{}; {}; {}'.format(', '.join(_text(i) for i in _items(s.initializers)),
                                      _text(s.stopExpr) if s.stopExpr is not None else '',
                                      ', '.join(_text(x) for x in _items(s.steps)))
-        bad = unsupported(loc, 'loop header ({}): only `for (int k = start; k >= 0; k--)` is '
-                               'translated'.format(header))
+        bad = unsupported(loc, 'loop header ({}): only `for (int k = start; k >= 0; k--)` and '
+                               '`for (int k = 0; k < stop; k++)` are translated'.format(header))
         inits = _items(s.initializers)
         steps = _items(s.steps)
         if len(inits) != 1 or len(steps) != 1 or s.stopExpr is None:
@@ -560,11 +728,16 @@ class Reader:
         init = inits[0]
         if init.kind != SK.ForVariableDeclaration or _present(init.varKeyword) or \
                 init.type is None or init.type.kind != SK.IntType or \
-                _present(init.type.signing) or init.declarator.initializer is None or \
+                init.declarator.initializer is None or \
                 (init.declarator.dimensions and len(_items(init.declarator.dimensions))):
             raise bad
         var = init.declarator.name.valueText
+        unsigned = bool(_present(init.type.signing)) and \
+            init.type.signing.valueText == 'unsigned'
         stop, step = s.stopExpr, steps[0]
+        up = self._up(var, init.declarator.initializer.expr, stop, step)
+        if up is not None:
+            return ir.ForUp(loc, var, unsigned, up[0], up[1], self._stmt(s.statement), header)
         ok_stop = (stop.kind == SK.GreaterThanEqualExpression and
                    stop.left.kind == SK.IdentifierName and
                    stop.left.identifier.valueText == var and
@@ -573,7 +746,7 @@ class Reader:
         ok_step = (step.kind in (SK.PostdecrementExpression, SK.UnaryPredecrementExpression) and
                    step.operand.kind == SK.IdentifierName and
                    step.operand.identifier.valueText == var)
-        if not (ok_stop and ok_step):
+        if not (ok_stop and ok_step) or unsigned:
             raise bad
         return ir.ForDown(loc, var, self._expr(init.declarator.initializer.expr),
                           self._stmt(s.statement), header)
@@ -639,14 +812,44 @@ class Reader:
             if sel.kind == SK.SimpleRangeSelect:
                 return ir.PartSel(loc, name, self._expr(sel.left), self._expr(sel.right))
             raise unsupported(loc, 'select ' + _text(e))
+        if k == SK.ScopedName and self._scoped(e):
+            return ir.ScopedIdent(loc, *self._scoped(e))
+        if k == SK.InvocationExpression:
+            return self._call(e, loc)
         if k == SK.CastExpression:
             target = e.left
             if target.kind in _INTEGRAL:
                 return ir.Cast(loc, self._type(target), self._expr(e.right))
+            if target.kind in (SK.IdentifierName, SK.ParenthesizedExpression,
+                               SK.IntegerLiteralExpression):
+                # A cast to a size, or to a type that is given by name: the translator refuses
+                # the latter, as it finds no value of that name.
+                return ir.SizeCast(loc, self._expr(target), self._expr(e.right))
             raise unsupported(loc, 'cast ' + _text(e))
         if k == SK.SignedCastExpression:
             return ir.Cast(loc, e.signing.valueText, self._expr(e.inner))
         raise unsupported(loc, 'expression {} ({})'.format(_kind_name(e), _text(e)[:80]))
+
+    def _call(self, e, loc):
+        """Build the AST of a function call, of `$clog2` or of a function of a package."""
+        args = []
+        for a in _items(e.arguments.parameters) if e.arguments is not None else []:
+            x = a.expr if a.kind == SK.OrderedArgument else None
+            while x is not None and x.kind in (SK.SimplePropertyExpr, SK.SimpleSequenceExpr):
+                x = None if x.kind == SK.SimpleSequenceExpr and x.repetition is not None \
+                    else x.expr
+            if x is None:
+                raise unsupported(self._loc(a), 'argument ' + _text(a))
+            args.append(self._expr(x))
+        if e.left.kind == SK.SystemName:
+            if _text(e.left) == '$clog2' and len(args) == 1:
+                return ir.Clog2(loc, args[0])
+        elif e.left.kind == SK.IdentifierName:
+            return ir.FuncCall(loc, None, e.left.identifier.valueText, tuple(args))
+        elif self._scoped(e.left):
+            package, name = self._scoped(e.left)
+            return ir.FuncCall(loc, package, name, tuple(args))
+        raise unsupported(loc, 'call ' + _text(e)[:80])
 
     def _decimal(self, e, loc):
         t = e.literal.rawText.replace('_', '')

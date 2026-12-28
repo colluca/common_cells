@@ -29,6 +29,7 @@ The following table gives an overview of the contents of this documentation:
 | [Specifications](specs.md) | What is a spec, its two forms, its input domain and care masks |
 | [Scopes](scopes.md) | Which configurations of an IP to prove |
 | [Obligations and report](obligations.md) | What statements pulp-formal proves about the DUT and the spec, and how it reports the results |
+| [Tutorial](tutorial.md) | Verifying an IP step by step with pulp-formal |
 | [Architecture](architecture.md) | How pulp-formal is built, and where each obligation is decided |
 | [Tests](tests.md) | The tests, and how to run them |
 | [Documentation](documentation.md) | How this site is built |

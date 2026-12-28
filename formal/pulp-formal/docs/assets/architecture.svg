@@ -1,0 +1,72 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 286" font-family="Roboto, Helvetica, Arial, sans-serif" font-size="14" role="img" aria-label="What to prove, the same for every tool: gate gives the obligations to harnesses, which builds the harnesses. How to prove it, one backend per tool: the chosen backend, for SymbiYosys, Jasper or Lean, proves the harnesses and returns the results to gate, which passes them on to report.">
+  <!-- The links are relative to this file, in assets/ of the site, and open in the page that
+       embeds it (target="_top"). They work when the page embeds the file with <object>, not
+       with <img>. -->
+  <!-- Linked text is underlined, and coloured like the links of the site. -->
+  <style>
+    a { fill: #4051b5; text-decoration: underline; }
+    a:hover { fill: #526cfe; }
+  </style>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#555"/>
+    </marker>
+  </defs>
+
+  <!-- The two sides -->
+  <g fill="#f5f5f5" stroke="#bbb" stroke-width="1.5">
+    <rect x="4" y="4" width="356" height="278" rx="6"/>
+    <rect x="480" y="4" width="276" height="278" rx="6"/>
+  </g>
+  <g fill="#222" font-weight="bold" font-size="16">
+    <text x="20" y="28">What to prove</text>
+    <text x="498" y="28">How to prove it</text>
+  </g>
+  <g fill="#555" font-size="12">
+    <text x="20" y="46">the same for every tool</text>
+    <text x="498" y="46">one backend per tool</text>
+  </g>
+
+  <!-- Modules -->
+  <g fill="#fff" stroke="#888" stroke-width="1.5">
+    <rect x="20" y="64" width="116" height="200" rx="6"/>
+    <rect x="214" y="64" width="130" height="48" rx="6"/>
+    <rect x="214" y="216" width="130" height="48" rx="6"/>
+    <rect x="498" y="64" width="240" height="48" rx="6"/>
+    <rect x="498" y="140" width="240" height="48" rx="6"/>
+    <rect x="498" y="216" width="240" height="48" rx="6"/>
+  </g>
+  <g fill="#222" text-anchor="middle" font-family="Roboto Mono, Menlo, monospace" font-size="13" font-weight="bold">
+    <text x="78" y="136"><a href="../api/gate/" target="_top">gate</a></text>
+    <text x="279" y="84"><a href="../api/harnesses/" target="_top">harnesses</a></text>
+    <text x="279" y="236"><a href="../api/report/" target="_top">report</a></text>
+    <text x="618" y="84"><a href="../api/yosys_backend/" target="_top">yosys_backend</a></text>
+    <text x="618" y="160"><a href="../api/jasper_backend/" target="_top">jasper_backend</a></text>
+    <text x="618" y="236"><a href="../api/lean_backend/" target="_top">lean_backend</a></text>
+  </g>
+  <g fill="#555" text-anchor="middle" font-size="12">
+    <text x="78" y="158">derives the</text>
+    <text x="78" y="173">obligations,</text>
+    <text x="78" y="188">collects the results</text>
+    <text x="279" y="102">builds the harnesses</text>
+    <text x="279" y="254">derives the claim</text>
+    <text x="618" y="102">SymbiYosys</text>
+    <text x="618" y="178">Jasper</text>
+    <text x="618" y="254">sv2lean and Lean</text>
+  </g>
+
+  <!-- From the obligations to the backend, back with the results, and on to the report. The
+       arrows between the sides end at the side, not at a box: a run uses any one backend. -->
+  <g stroke="#555" stroke-width="1.5" fill="none" marker-end="url(#arrow)">
+    <path d="M136,88 H212"/>
+    <path d="M344,88 H478"/>
+    <path d="M480,164 H138"/>
+    <path d="M136,240 H212"/>
+  </g>
+  <g fill="#555" font-size="12" text-anchor="middle">
+    <text x="169" y="81">obligations</text>
+    <text x="420" y="81">harnesses</text>
+    <text x="420" y="157">results</text>
+    <text x="169" y="233">results</text>
+  </g>
+</svg>

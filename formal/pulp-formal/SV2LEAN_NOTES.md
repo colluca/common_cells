@@ -536,6 +536,22 @@ byte-identical. sv2lean keeps its pin and declares Python 3.11; the Lean targets
 `formal/Makefile` use their own environment (`build/lean-venv`, made with `LEAN_PYTHON`, the
 first of python3.13, 3.12, 3.11 on the path, or python3), so the legacy one is untouched.
 
+### M1.9 `cc_lzc` (2026-12-28)
+
+The second IP proven for all parameters, `VERIFIED` for every legal `Width` and both values of
+`Mode`; it is the example of the [tutorial](docs/tutorial.md).
+
+- The canonical spec gained the assumption `legal_width`, that of `cc_binary_to_gray_spec`:
+  a change of the spec, **to be reviewed**.
+- sv2lean gained what the IP needs: enumerations and functions of packages, generate `if` and
+  `for`, loops that count up, packed arrays, `*`, `2 ** e`, `$clog2` and casts to a size. The
+  obligations of generated logic (each bit has one driver, no combinational loop) are described
+  in its [Translation](../sv2lean/docs/translation.md#generate-blocks) page.
+- With Yosys 0.72 and SymbiYosys 0.72, the harness tops of §M1.1 prove `cc_lzc` on its whole
+  scope: 769 obligations, 128 of 128 configurations. The other IPs were not rerun.
+- The RTL before commit `7b9eae4`, which returned a wrong count at some widths, is rejected, and
+  Lean proves the negation of its `conformance` proposition.
+
 ## 4. Next: M2
 
 1. Run the legacy suite and `make cc_binary_to_gray.prove` on a machine with Yosys,

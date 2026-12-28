@@ -151,6 +151,285 @@ endmodule''', 't')
     assert 'partSelectOk 7#32 4#32 6#32 5#32' in t
 
 
+# Loops that count up, operators over parameters ----------------------------------------------
+
+def test_a_loop_that_counts_up(tmp_path):
+    t = text_of(tmp_path, '''
+module t #(parameter int unsigned W = 4) (input logic [W-1:0] a, output logic [W-1:0] y);
+  always_comb begin
+    for (int unsigned i = 0; i < W; i++) y[i] = a[W-1-i];
+  end
+endmodule''', 't')
+    assert 'def count_i (p : Params) : Nat :=\n  Op.forUpCount false p.W' in t
+    assert '(Op.forUp (count_i p) c.y fun (i_1 : BitVec 32) (s : BitVec (W_a p)) =>' in t
+    # The loop variable is unsigned, and so is the index.
+    assert "∀ i' : Nat, i' < count_i p → inRange (W_a p) 32 false " \
+           "(Op.sub (Op.sub p.W (Op.const 32 1)) (BitVec.ofNat 32 i'))" in t
+
+
+@pytest.mark.parametrize('header,count', [
+    ('int i = 0; i < N; i++', 'Op.forUpCount true p.N'),
+    ('int i = 0; i < U; ++i', 'Op.forUpCount false p.U'),
+    ('int unsigned i = 0; i < N; i++', 'Op.forUpCount false p.N'),
+    ("int i = 0; unsigned'(i) < N; i++", 'Op.forUpCount false p.N'),
+    ("int i = 0; i < 3'd5; i++", 'Op.forUpCount false (Op.resize 32 (Op.const 3 5))'),
+])
+def test_the_count_of_a_loop_compares_with_the_signedness_of_both_operands(
+        tmp_path, header, count):
+    t = text_of(tmp_path, '''
+module t #(parameter int N = 4, parameter int unsigned U = 4) (input logic a, output logic y);
+  always_comb begin
+    y = 1'b0;
+    for ({}) y = a;
+  end
+endmodule'''.format(header), 't')
+    assert 'Nat :=\n  {}\n'.format(count) in t
+
+
+def test_powers_and_clog2_take_the_type_of_the_lrm(tmp_path):
+    """`2 ** e` has the type of its base, a signed 32-bit literal, whatever `e` is, and `$clog2`
+    is signed."""
+    t = text_of(tmp_path, '''
+module t #(parameter int unsigned W = 5, localparam int unsigned L = $clog2(W)) (
+  input logic [2**L-1:0] a, output logic s, output logic u);
+  assign s = 2 ** L < $clog2(W);
+  assign u = 2 ** L < W;
+  logic unused;
+  assign unused = a[0];
+endmodule''', 't')
+    assert 'def L (p : Params) : BitVec 32 :=\n  Op.clog2 p.W' in t
+    assert 'Op.sub (Op.pow2 32 false (L p)) (Op.const 32 1)' in t
+    assert 'Op.slt (Op.pow2 32 false (L p)) (Op.clog2 p.W)' in t
+    assert 'Op.ult (Op.pow2 32 false (L p)) p.W' in t
+
+
+def test_a_cast_to_a_size_keeps_the_sign_and_the_width_of_its_operand(tmp_path):
+    t = text_of(tmp_path, '''
+module t #(parameter int unsigned W = 5) (input int a, output logic [W-1:0] x,
+                                          input logic [3:0] b, output logic [7:0] y);
+  assign x = W'(a);
+  assign y = 8'(b + b);
+endmodule''', 't')
+    assert 'Op.sresize (p.W).toNat i.a' in t
+    assert '(0 < (p.W).toNat)' in t
+    # The sum is evaluated at 4 bits, without its carry, and then extended.
+    assert 'Op.resize 8 (Op.add i.b i.b)' in t
+
+
+# Packed arrays ------------------------------------------------------------------------------
+
+def test_the_elements_of_a_packed_array(tmp_path):
+    t = text_of(tmp_path, '''
+module t #(parameter int unsigned N = 4, parameter int unsigned W = 8) (
+  input logic [N-1:0][W-1:0] a, output logic [N-1:0][W-1:0] y);
+  always_comb begin
+    for (int unsigned i = 0; i < N; i++) y[i] = a[N-1-i];
+  end
+endmodule''', 't')
+    assert 'def W_a (p : Params) : Nat :=\n  (W_a_count p) * (W_a_elem p)' in t
+    assert 'Op.elemWrite false s i_1 (Op.elemRead (W_a_elem p) false i.a' in t
+    # An index selects one of the N elements, not a bit.
+    assert 'inRange (W_a_count p) 32 false' in t and 'inRange (W_a p)' not in t
+
+
+def test_parts_of_a_packed_array_are_refused(tmp_path):
+    assert 'two packed dimensions' in refused(tmp_path, '''
+module t (input logic [3:0][7:0] a, output logic [1:0][7:0] y);
+  assign y = a[1:0];
+endmodule''', 't')
+    assert 'more than two packed dimensions' in refused(tmp_path, '''
+module t (input logic [1:0][3:0][7:0] a, output logic y);
+  assign y = |a;
+endmodule''', 't')
+
+
+# Packages -----------------------------------------------------------------------------------
+
+PKG = '''
+package pkg;
+  typedef enum logic [1:0] {A = 2'd1, B, C = 2'd0} e_t;
+  function automatic int unsigned f(input int unsigned n);
+    if (n > 32'd1) begin
+      return unsigned'($clog2(n));
+    end
+    return 32'd1;
+  endfunction
+  function automatic int g(input int n);
+    int x;
+    while (x < n) x++;
+    return x;
+  endfunction
+endpackage
+'''
+
+
+def test_the_items_of_a_package_that_a_module_uses(tmp_path):
+    """An enumeration has the values of its base type, and an unsupported function that nothing
+    calls, such as `g`, is no obstacle."""
+    tr, man, out = translate(tmp_path, {'t.sv': PKG + '''
+module t import pkg::*; #(parameter e_t M = A, parameter int unsigned N = 4) (
+  input logic [pkg::f(N)-1:0] a, output logic y);
+  assign y = M == B ? a[0] : (M == pkg::C);
+endmodule'''}, ['t'])
+    t = tr.module('t', None).text
+    assert 'import Gen.pkg\n' in t and '  M : BitVec 2\n' in t
+    assert 'Op.sub (Gen.pkg.f p.N) (Op.const 32 1)' in t
+    assert 'Op.eq p.M Gen.pkg.B' in t and 'Op.eq p.M Gen.pkg.C' in t
+    p = (out / 'Gen' / 'pkg.lean').read_text()
+    assert 'def A : BitVec 2 :=\n  1#2' in p and 'def C : BitVec 2 :=\n  0#2' in p
+    assert 'def B : BitVec 2 :=\n  Op.add Gen.pkg.A (Op.const 2 1)' in p
+    assert ('def f (n : BitVec 32) : BitVec 32 :=\n  Op.mux (Op.ult (Op.const 32 1) n) '
+            '(Op.clog2 n) (Op.const 32 1)') in p
+    [pkg] = man['packages']
+    assert [i['lean'] for i in pkg['items']] == ['Gen.pkg.A', 'Gen.pkg.B', 'Gen.pkg.C', 'Gen.pkg.f']
+
+
+def test_the_ast_of_a_package_has_all_of_its_items(tmp_path):
+    """The AST has every item, also those that nothing uses, and records why one is not
+    supported. The Lean module has only the items used."""
+    _, _, out = translate(tmp_path, {'t.sv': PKG.replace('endpackage', """
+  typedef struct packed {logic x; logic y;} s_t;
+  localparam int P = 3, Q = 4;
+endpackage""") + '''
+module t (output logic [1:0] y);
+  assign y = pkg::A;
+endmodule'''}, ['t'])
+    ast = json.loads((out / 'ir' / 'pkg.json').read_text())
+    assert (ast['_'], ast['name']) == ('Package', 'pkg')
+    assert [(i['_'], i.get('name', i.get('names'))) for i in ast['items']] == [
+        ('EnumType', 'e_t'), ('Function', 'f'), ('UnsupportedItem', ['g']),
+        ('UnsupportedItem', ['s_t']), ('UnsupportedItem', ['P', 'Q'])]
+    # At the construct in `g` that is not supported, `int x`.
+    assert ast['items'][2]['loc'].endswith('t.sv:11:5')
+    assert re.findall(r'^def (\w+)', (out / 'Gen' / 'pkg.lean').read_text(), re.M) == ['A']
+
+
+def test_invalid_code_in_an_unused_item_of_a_package_is_an_error(tmp_path):
+    assert 'packed dimensions on int' in refused(tmp_path, PKG.replace('endpackage', """
+  function automatic int h(input int [3:0] n);
+    return 32'd1;
+  endfunction
+endpackage""") + '''
+module t (output logic [1:0] y);
+  assign y = pkg::A;
+endmodule''', 't', kind=INVALID)
+
+
+def test_names_of_packages_that_cannot_be_resolved_or_translated(tmp_path):
+    use = PKG + '''
+package other;
+  typedef enum logic {A = 1'b0} e_t;
+  localparam int P = 3;
+endpackage
+module t %s (input int a, output int y);
+  assign y = %s;
+endmodule'''
+    both = 'import pkg::*, other::*;'
+    assert 'imported from more than one package: other, pkg' in refused(
+        tmp_path, use % (both, 'A'), 't', kind=INVALID)
+    # An import of the name itself takes precedence.
+    assert 'Gen.pkg.A' in text_of(tmp_path, use % ('import pkg::A, other::*;', 'A'), 't')
+    assert 'unknown name A' in refused(tmp_path, use % ('', 'A'), 't', kind=INVALID)
+    assert 'declares no Z' in refused(tmp_path, use % ('', 'pkg::Z'), 't', kind=INVALID)
+    assert 'only enumerations and functions' in refused(tmp_path, use % ('', 'other::P'), 't')
+    assert 'function' in refused(tmp_path, use % ('', 'pkg::g(a)'), 't')
+
+
+# Generate blocks ----------------------------------------------------------------------------
+
+def test_a_generate_if_selects_the_driver(tmp_path):
+    """The condition is a definition over the parameters, and the obligations of a block hold
+    only if the block exists."""
+    t = text_of(tmp_path, '''
+module t #(parameter int unsigned W = 4) (input logic [W-1:0] a, output logic y);
+  if (W > 4) begin : g_wide
+    logic x;
+    assign x = a[4];
+    assign y = x;
+  end else begin : g_narrow
+    assign y = 1'b0;
+  end
+endmodule''', 't')
+    assert 'def g_wide (p : Params) : BitVec 1 :=\n  Op.ult (Op.const 32 4) p.W' in t
+    assert 'let y := Op.const 1 0\n  let y_1 := Op.mux (g_wide p) x y\n' in t
+    assert '(g_wide p = 1#1 → partSelectOk (msb_a p) 0#32 4#32 4#32)' in t
+
+
+def test_a_generate_loop_drives_each_bit_once(tmp_path):
+    t = text_of(tmp_path, '''
+module t #(parameter int unsigned W = 4) (input logic [W-1:0] a, output logic [W-1:0] y);
+  for (genvar i = 0; i < W; i++) begin : g_bits
+    if (i == 0) begin : g_first
+      assign y[i] = a[i];
+    end else begin : g_rest
+      assign y[i] = a[i] ^ a[i-1];
+    end
+  end
+endmodule''', 't')
+    assert '(Op.forUp (count_i p) c.y fun (i_1 : BitVec 32) (s : BitVec (W_a p)) =>' in t
+    assert 'Op.mux (g_first p i_1) y_1 y_2' in t
+    # A driver of a bit that does not exist is an error, unlike an assignment in a block.
+    assert "∀ i' : Nat, i' < count_i p → g_first p (BitVec.ofNat 32 i') = 1#1 → " \
+           "inRange (W_a p) 32 true (BitVec.ofNat 32 i')" in t
+    assert 'owner (position true (BitVec.ofNat 32 i\')) = [0, i\']' in t
+    assert 'owner (position true (BitVec.ofNat 32 i\')) = [1, i\']' in t
+    # No bit of y is read: nothing has to settle.
+    assert 'Op.settle' not in t and 'rank' not in t
+
+
+CHAIN = '''
+module t #(parameter int unsigned W = 4) (input logic [W-1:0] a, output logic y);
+  logic [W:0] c;
+  assign c[0] = 1'b0;
+  for (genvar i = 0; i < W; i++) begin : g_chain
+    assign c[i+1] = c[i] ^ a[i];
+  end
+  assign y = c[W];
+endmodule'''
+
+
+def test_drivers_that_read_their_own_signal_settle(tmp_path):
+    t = text_of(tmp_path, CHAIN, 't')
+    assert '(Op.settle (W_c p) c.c_1 fun (c_2 : BitVec (W_c p)) =>' in t
+    # The drivers read the value before the step, and write one after another.
+    assert 'Op.bitWrite true s (Op.add i_1 (Op.const 32 1)) (Op.xor (Op.bitRead true c_2 i_1)' in t
+    assert "rank (position true (BitVec.ofNat 32 i')) < " \
+           "rank (position true (Op.add (BitVec.ofNat 32 i') (Op.const 32 1)))" in t
+    assert 'owner (position true 0#32) = [0]' in t
+
+
+@pytest.mark.parametrize('body,why,kind', [
+    ("if (W > 1) begin assign y = a[0]; end assign y = 1'b0;", 'two drivers', INVALID),
+    ("if (W > 1) begin assign y = a[0]; assign y = 1'b0; end else assign y = 1'b0;",
+     'two drivers', INVALID),
+    ("if (W > 1) begin : g logic x; assign x = 1'b0; end assign y = x;",
+     'x is used outside the generate block that declares it', INVALID),
+    ("if (W > 1) begin logic x; assign x = 1'b0; end else begin logic x; assign x = 1'b1; end",
+     'x is declared in a generate block and elsewhere', UNSUPPORTED),
+    ('if (a[0]) begin assign y = a[0]; end', 'a is a signal, read where a static value',
+     UNSUPPORTED),
+    ('for (genvar i = 0; i < W; i++) begin logic x; end', 'declaration of x in a generate loop',
+     UNSUPPORTED),
+    ('for (genvar i = 0; i < W; i++) begin always_comb y = a[0]; end',
+     'always_comb block in a generate loop', UNSUPPORTED),
+    ('for (genvar i = 0; i < W; i++) begin assign y = a[0]; end',
+     'assignment to the whole of y in a generate loop', UNSUPPORTED),
+    ('if (W > 1) begin t #(.W(1)) i_t (.a(a[0]), .y(y)); end', 'instance in a generate block',
+     UNSUPPORTED),
+    ('for (genvar W = 0; W < 4; W++) begin assign y = a[0]; end', 'W hides the parameter',
+     UNSUPPORTED),
+    ("logic [3:0] u, v; for (genvar i = 0; i < 3; i++) begin assign u[i+1] = v[i]; "
+     "assign v[i] = u[i]; end assign y = u[3];", 'read each other through several signals: u, v',
+     UNSUPPORTED),
+    ("logic [3:0] u; for (genvar i = 0; i < 4; i++) assign u[i] = |u; assign y = u[0];",
+     'reads more than a bit or an element', UNSUPPORTED),
+])
+def test_generated_logic_that_is_refused(tmp_path, body, why, kind):
+    msg = refused(tmp_path, 'module t #(parameter int unsigned W = 4) (input logic [W-1:0] a, '
+                  'output logic y);\n  {}\nendmodule\n'.format(body), 't', kind=kind)
+    assert why in msg and 't.sv:' in msg
+
+
 # Instances and objectives -------------------------------------------------------------------
 
 TOP = '''
@@ -315,7 +594,7 @@ def test_cli_translates_and_reports_failures_with_a_location(tmp_path):
         {'cc_binary_to_gray.sv', 'cc_binary_to_gray_spec.sv'}
     assert man['semantics']['toolchain'] == 'leanprover/lean4:v4.35.0'
     bad = tmp_path / 'bad.sv'
-    bad.write_text('module bad (input logic a, output logic y);\n  assign y = a * a;\nendmodule\n')
+    bad.write_text('module bad (input logic a, output logic y);\n  assign y = a / a;\nendmodule\n')
     assert cli.main(['translate', '--top', 'bad', '--file', str(bad), '--out', str(out)]) == 1
     [diag] = json.loads((out / 'diagnostics.json').read_text())
     assert diag['kind'] == UNSUPPORTED and diag['location'].endswith('bad.sv:2:14')
@@ -325,11 +604,16 @@ def test_cli_translates_and_reports_failures_with_a_location(tmp_path):
 
 @pytest.mark.parametrize('body,why', [
     ('always @(*) y = a;', 'module item AlwaysBlock'),
-    ('assign y = a * a;', 'expression MultiplyExpression'),
+    ('assign y = a / a;', 'expression DivideExpression'),
+    ("assign y = a ** 2'd2;", 'power whose base is not the literal 2'),
     ("assign y = a ? 1'bx : 1'b0;", 'unknown bits'),
     ('always_comb begin case (a) 1\'b0: y = 1\'b1; default: y = 1\'b0; endcase end',
      'CaseStatement'),
-    ('always_comb begin for (int i = 0; i < 4; i++) y = a; end', 'loop header'),
+    ('always_comb begin for (int i = 1; i < 4; i++) y = a; end', 'loop header'),
+    ('always_comb begin for (int i = 0; i <= 4; i++) y = a; end', 'loop header'),
+    ('always_comb begin for (int i = 0; i < 4; i++) begin y = a; i = 3; end end',
+     'assignment to the loop variable i'),
+    ("assign y = $signed(a);", 'call $signed(a)'),
     ("logic [3:0] v; always_comb begin v[1:0] = 2'b01; v[3:2] = 2'b10; y = v[0]; end",
      'assignment target'),
 ])

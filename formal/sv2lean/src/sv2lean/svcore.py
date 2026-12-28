@@ -103,6 +103,13 @@ def wmax(a, b):
     return _WMax(a, b)
 
 
+def wmul(a, b):
+    """Return the product of two widths, computed directly when both are numbers."""
+    if isinstance(a, WNum) and isinstance(b, WNum):
+        return WNum(a.n * b.n)
+    return _WMul(a, b)
+
+
 def _wadd(a, b):
     """Return the sum of two widths, computed directly when both are numbers."""
     if isinstance(a, WNum) and isinstance(b, WNum):
@@ -274,7 +281,7 @@ class Op2(Term):
     """A binary SVCore operation on the operands `x` and `y`, which have the same width.
 
     The operation `op` is the name of its function in `SVCore.Op`, e.g., `and`, `or`,
-    `xor`, `add`, `sub`, `eq`, `ult`, `ule`, `slt` and `sle`. A
+    `xor`, `add`, `sub`, `mul`, `eq`, `ult`, `ule`, `slt` and `sle`. A
     comparison returns one bit, and the other operations return a value of the width of the
     operands.
     """
@@ -285,6 +292,40 @@ class Op2(Term):
     @property
     def ty(self):
         return TBv(WNum(1)) if self.op in _CMP else self.x.ty
+
+
+@dataclasses.dataclass(eq=False)
+class Pow2(Term):
+    """The power `2 ** e`, at `w` bits. `signed` tells whether the exponent `e` is signed."""
+    w: object
+    signed: bool
+    e: Term
+
+    @property
+    def ty(self):
+        return TBv(self.w)
+
+
+@dataclasses.dataclass(eq=False)
+class Clog2(Term):
+    """The system function `$clog2(x)`, which returns 32 bits."""
+    x: Term
+
+    @property
+    def ty(self):
+        return TBv(WNum(32))
+
+
+@dataclasses.dataclass(eq=False)
+class App(Term):
+    """A call of a translated function of a package.
+
+    `fn` is its Lean name, such as `Gen.cc_pkg.idx_width`, and `args` are its arguments. `ty`
+    is the type of its result.
+    """
+    fn: str
+    args: list
+    ty: object = None
 
 
 @dataclasses.dataclass(eq=False)
@@ -373,6 +414,40 @@ class BitWrite(Term):
 
 
 @dataclasses.dataclass(eq=False)
+class ElemRead(Term):
+    """A read of element `i`, of `w` bits, of the packed array `x`.
+
+    `signed` tells whether the index `i` is signed.
+    """
+    w: object
+    signed: bool
+    x: Term
+    i: Term
+
+    @property
+    def ty(self):
+        return TBv(self.w)
+
+
+@dataclasses.dataclass(eq=False)
+class ElemWrite(Term):
+    """A write of the value `v` to element `i` of the packed array `x`, whose elements are as
+    wide as `v`.
+
+    `signed` tells whether the index `i` is signed. As in SystemVerilog, a write to an index
+    out of range leaves `x` unchanged.
+    """
+    signed: bool
+    x: Term
+    i: Term
+    v: Term
+
+    @property
+    def ty(self):
+        return self.x.ty
+
+
+@dataclasses.dataclass(eq=False)
 class _Unit(Term):
     """The empty tuple, `()`."""
 
@@ -444,6 +519,30 @@ class ForDown(Term):
     n: str
     init: Term
     k: str
+    s: str
+    body: Term
+
+    @property
+    def ty(self):
+        return self.init.ty
+
+
+@dataclasses.dataclass(eq=False)
+class ForUp(ForDown):
+    """A loop like [`ForDown`][sv2lean.svcore.ForDown], whose index counts up from 0 to
+    `n - 1`."""
+
+
+@dataclasses.dataclass(eq=False)
+class Settle(Term):
+    """The value of signals that generated logic drives from each other.
+
+    It applies `body` `n` times, starting from the value `init`. `n` is the text of a Lean
+    `Nat` term. `body` is a term that computes the value that the drivers give to the signals
+    from their previous value, called `s`.
+    """
+    n: str
+    init: Term
     s: str
     body: Term
 
@@ -545,6 +644,12 @@ def _r(t, n, ind):
         return 'Op.{} {}'.format(t.op, _ra(t.x, n, ind))
     if isinstance(t, Op2):
         return 'Op.{} {} {}'.format(t.op, _ra(t.x, n, ind), _ra(t.y, n, ind))
+    if isinstance(t, Pow2):
+        return 'Op.pow2 {} {} {}'.format(atom(t.w), _b(t.signed), _ra(t.e, n, ind))
+    if isinstance(t, Clog2):
+        return 'Op.clog2 {}'.format(_ra(t.x, n, ind))
+    if isinstance(t, App):
+        return ' '.join([t.fn] + [_ra(x, n, ind) for x in t.args])
     if isinstance(t, Mux):
         return 'Op.mux {} {} {}'.format(_ra(t.c, n, ind), _ra(t.t, n, ind), _ra(t.e, n, ind))
     if isinstance(t, Concat):
@@ -558,6 +663,12 @@ def _r(t, n, ind):
     if isinstance(t, BitWrite):
         return 'Op.bitWrite {} {} {} {}'.format(_b(t.signed), _ra(t.x, n, ind),
                                                 _ra(t.i, n, ind), _ra(t.b, n, ind))
+    if isinstance(t, ElemRead):
+        return 'Op.elemRead {} {} {} {}'.format(atom(t.w), _b(t.signed), _ra(t.x, n, ind),
+                                                _ra(t.i, n, ind))
+    if isinstance(t, ElemWrite):
+        return 'Op.elemWrite {} {} {} {}'.format(_b(t.signed), _ra(t.x, n, ind),
+                                                 _ra(t.i, n, ind), _ra(t.v, n, ind))
     if isinstance(t, _Unit):
         return '()'
     if isinstance(t, _Pair):
@@ -571,9 +682,12 @@ def _r(t, n, ind):
     if isinstance(t, Field):
         return '{}.{}'.format(_ra(t.x, n, ind), t.name)
     if isinstance(t, ForDown):
-        return '(Op.forDown {} {} fun ({} : BitVec 32) ({} : {}) =>\n{})'.format(
-            _nat(t.n), _ra(t.init, n, ind), t.k, t.s, t.init.ty.lean(),
-            program(t.body, n, ind + 4))
+        return '(Op.{} {} {} fun ({} : BitVec 32) ({} : {}) =>\n{})'.format(
+            'forUp' if isinstance(t, ForUp) else 'forDown', _nat(t.n), _ra(t.init, n, ind), t.k,
+            t.s, t.init.ty.lean(), program(t.body, n, ind + 4))
+    if isinstance(t, Settle):
+        return '(Op.settle {} {} fun ({} : {}) =>\n{})'.format(
+            _nat(t.n), _ra(t.init, n, ind), t.s, t.init.ty.lean(), program(t.body, n, ind + 4))
     if isinstance(t, Call):
         ins = ', '.join(n.get(v.name, v.name) for v in t.inputs)
         chs = ', '.join(n.get(v.name, v.name) for v in t.choices)
@@ -626,6 +740,10 @@ def _free_vars(t):
         return _free_vars(t.e) | (_free_vars(t.body) - {t.name})
     if isinstance(t, ForDown):
         return _free_vars(t.init) | (_free_vars(t.body) - {t.k, t.s})
+    if isinstance(t, Settle):
+        return _free_vars(t.init) | (_free_vars(t.body) - {t.s})
+    if isinstance(t, App):
+        return set().union(*(_free_vars(x) for x in t.args))
     if isinstance(t, Call):
         return {v.name for v in t.inputs + t.choices}
     if isinstance(t, Mk):
@@ -650,5 +768,7 @@ def dce(t):
             return body
         return Let(dce(t.e), t.name, body)
     if isinstance(t, ForDown):
-        return ForDown(t.n, dce(t.init), t.k, t.s, dce(t.body))
+        return type(t)(t.n, dce(t.init), t.k, t.s, dce(t.body))
+    if isinstance(t, Settle):
+        return Settle(t.n, dce(t.init), t.s, dce(t.body))
     return t
