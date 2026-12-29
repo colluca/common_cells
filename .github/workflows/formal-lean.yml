@@ -2,10 +2,10 @@
 # Licensed under the Apache License, Version 2.0, see LICENSE for details.
 # SPDX-License-Identifier: Apache-2.0
 
-# Lean proofs with free parameters (pulp-formal's sv2lean backend): rechecks the
+# Lean proofs with free parameters (pulp-formal's svlean backend): rechecks the
 # checked-in proofs noninteractively on the pinned Lean toolchain. No AI calls, no Yosys or
-# Jasper. uv installs sv2lean and pulp-formal from their lockfiles, with Python 3.12
-# (SV2LEAN_PYTHON and PULP_FORMAL_PYTHON in their Make fragments). The tests and the docs of both
+# Jasper. uv installs SVLean and pulp-formal from their lockfiles, with Python 3.12
+# (SVLEAN_PYTHON and PULP_FORMAL_PYTHON in their Make fragments). The tests and the docs of both
 # tools run in their own repositories.
 
 name: formal-lean
@@ -38,7 +38,7 @@ jobs:
           enable-cache: true
           cache-dependency-glob: |
             formal/pulp-formal/uv.lock
-            formal/sv2lean/uv.lock
+            formal/svlean/uv.lock
       - name: Install elan
         run: |
           set -euo pipefail
@@ -51,19 +51,19 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/.elan/toolchains
-          key: lean-toolchain-${{ hashFiles('formal/sv2lean/lean/lean-toolchain') }}
+          key: lean-toolchain-${{ hashFiles('formal/svlean/lean/lean-toolchain') }}
       - name: Cache the Lean packages
         uses: actions/cache@v4
         with:
-          path: formal/sv2lean/lean/.lake
-          key: lean-lake-${{ hashFiles('formal/sv2lean/lean/lean-toolchain', 'formal/sv2lean/lean/lake-manifest.json', 'formal/sv2lean/lean/**/*.lean') }}
+          path: formal/svlean/lean/.lake
+          key: lean-lake-${{ hashFiles('formal/svlean/lean/lean-toolchain', 'formal/svlean/lean/lake-manifest.json', 'formal/svlean/lean/**/*.lean') }}
           restore-keys: lean-lake-
       # Each step records its wall-clock time in the job summary.
-      - name: Build SVCore and ASIClib (sv2lean_lean)
+      - name: Build SVLean.Core and ASIClib (svlean_lean)
         run: |
           start=$(date +%s)
-          make -C formal sv2lean_lean
-          echo "- Build of SVCore and ASIClib (sv2lean_lean): $(( $(date +%s) - start )) s" >> "$GITHUB_STEP_SUMMARY"
+          make -C formal svlean_lean
+          echo "- Build of SVLean.Core and ASIClib (svlean_lean): $(( $(date +%s) - start )) s" >> "$GITHUB_STEP_SUMMARY"
       - name: Prove with Lean (lean_prove)
         run: |
           start=$(date +%s)

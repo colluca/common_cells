@@ -76,19 +76,19 @@ staged, unstaged and untracked changes) for all IPs with a spec, or for a single
 
 With `REVIEW_HEAD`, the changes up to that revision are reviewed instead, as in CI.
 
-### Working on pulp-formal and sv2lean
+### Working on pulp-formal and SVLean
 [pulp-formal](https://github.com/colluca/pulp-formal) and
-[sv2lean](https://github.com/colluca/sv2lean), which translates the IPs to Lean for it, are git
-submodules, in `pulp-formal/` and `sv2lean/`. `make` checks them out if they are missing, at the
+[SVLean](https://github.com/colluca/svlean), which translates the IPs to Lean for it, are git
+submodules, in `pulp-formal/` and `svlean/`. `make` checks them out if they are missing, at the
 revisions that this repository records, and installs them in editable mode: a change in either
 directory takes effect on the next `make`.
 
 A new checkout is not on a branch. To change one of the tools, switch to `main` first, commit and
 push there, and then commit its new revision in this repository:
 
-    git -C formal/sv2lean switch main
-    git -C formal/sv2lean commit -a && git -C formal/sv2lean push
-    git add formal/sv2lean && git commit
+    git -C formal/svlean switch main
+    git -C formal/svlean commit -a && git -C formal/svlean push
+    git add formal/svlean && git commit
 
 With `git config push.recurseSubmodules check`, git refuses to push this repository while it
 records a revision that is not pushed yet. To update both tools to the latest `main`, run

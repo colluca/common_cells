@@ -4,12 +4,12 @@ Solderpad Hardware License, Version 0.51, see LICENSE for details.
 SPDX-License-Identifier: SHL-0.51
 -/
 import Propositions
-import SVCore.Lemmas
+import SVLean.Core.Lemmas
 
 /-!
 # `cc_lzc`: its obligations, for every legal `Width` and both values of `Mode`
 
-Proofs of the propositions that `pulp-formal prepare cc_lzc --backend sv2lean` generates, from
+Proofs of the propositions that `pulp-formal prepare cc_lzc --backend svlean` generates, from
 the RTL, the canonical spec and the harnesses of pulp-formal. `Width` ranges over its declared
 type, `int unsigned` (`BitVec 32`), restricted only by the spec's parameter-only assumption
 `legal_width: Width > 0 && Width <= 32'h7FFF_FFFF`, and `Mode` over both its values.
@@ -25,7 +25,7 @@ first one of the input, in counting order.
 3. The first one is unique, so the RTL and the spec agree.
 -/
 
-open SVCore
+open SVLean.Core
 
 namespace Proofs
 

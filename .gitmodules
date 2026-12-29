@@ -1,6 +1,6 @@
-[submodule "formal/sv2lean"]
-	path = formal/sv2lean
-	url = https://github.com/colluca/sv2lean.git
+[submodule "formal/svlean"]
+	path = formal/svlean
+	url = https://github.com/colluca/svlean.git
 	branch = main
 [submodule "formal/pulp-formal"]
 	path = formal/pulp-formal

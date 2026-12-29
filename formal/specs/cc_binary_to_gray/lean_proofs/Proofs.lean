@@ -4,22 +4,22 @@ Solderpad Hardware License, Version 0.51, see LICENSE for details.
 SPDX-License-Identifier: SHL-0.51
 -/
 import Propositions
-import SVCore.Lemmas
+import SVLean.Core.Lemmas
 
 /-!
 # `cc_binary_to_gray`: its obligations, for every legal `Width`
 
-Proofs of the propositions that `pulp-formal prepare cc_binary_to_gray --backend sv2lean` generates,
+Proofs of the propositions that `pulp-formal prepare cc_binary_to_gray --backend svlean` generates,
 from the RTL, the canonical spec and the harnesses of pulp-formal. `Width` ranges over its
 declared type, `int unsigned` (`BitVec 32`), restricted only by the spec's parameter-only
 assumption `legal_width: Width > 0 && Width <= 32'h7FFF_FFFF`.
 
-The argument is that of the hand translation (`SVCoreTests.BinaryToGrayProof`), on the
+The argument is that of the hand translation (`SVLeanTests.BinaryToGrayProof`), on the
 generated programs: under the legality every width is `Width`, the RTL computes bit `k` as
 `a[k] ^ a[k+1]`, and so does the spec's loop, whatever the undefined initial value of `z_o`.
 -/
 
-open SVCore
+open SVLean.Core
 
 namespace Proofs
 

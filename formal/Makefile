@@ -62,17 +62,17 @@ $(FORMAL_FLIST): ../Bender.yml ../Bender.lock cc_cdc_reset_ctrlr_half_properties
 	cd .. && $(BENDER) checkout
 	cd .. && $(BENDER) script flist-plus -t formal -D ASSERTS_OVERRIDE_ON > formal/$@
 
-# pulp-formal and sv2lean, with their installations, tests and docs, come from the fragments in
+# pulp-formal and SVLean, with their installations, tests and docs, come from the fragments in
 # their own repositories; this Makefile has what is about common_cells: its sources, its IPs and
 # the runs of the tools on them. The repositories are git submodules, which make checks out here
 # if they are missing.
 PULP_FORMAL_BUILDDIR := $(FORMAL_BUILDDIR)
-SV2LEAN_BUILDDIR     := $(FORMAL_BUILDDIR)
+SVLEAN_BUILDDIR      := $(FORMAL_BUILDDIR)
 
-sv2lean/sv2lean.mk pulp-formal/pulp-formal.mk:
+svlean/svlean.mk pulp-formal/pulp-formal.mk:
 	git submodule update --init $(@D)
 
-include sv2lean/sv2lean.mk
+include svlean/svlean.mk
 include pulp-formal/pulp-formal.mk
 
 $(SPEC_PROVE): %.prove: $(FORMAL_FLIST) $(PULP_FORMAL_VENV)/installed | $(FORMAL_BUILDDIR)
@@ -124,23 +124,23 @@ $(SPEC_REVIEWS): %.review: $(PULP_FORMAL_VENV)/installed
 
 spec_review: $(SPEC_REVIEWS)
 
-# The tests of pulp-formal's sv2lean backend run sv2lean, on cc_binary_to_gray.
-pulp_formal_test: $(if $(filter sv2lean,$(BACKEND)),$(SV2LEAN_VENV)/installed sv2lean_lean)
+# The tests of pulp-formal's svlean backend run SVLean, on cc_binary_to_gray.
+pulp_formal_test: $(if $(filter svlean,$(BACKEND)),$(SVLEAN_VENV)/installed svlean_lean)
 
-# IPs proven with free parameters by pulp-formal's sv2lean backend.
+# IPs proven with free parameters by pulp-formal's svlean backend.
 LEAN_IPS     := cc_binary_to_gray cc_lzc
 LEAN_PROVE   := $(addsuffix .lean_prove,$(LEAN_IPS))
 LEAN_PREPARE := $(addsuffix .lean_prepare,$(LEAN_IPS))
 
 $(LEAN_PROVE): %.lean_prove: $(FORMAL_FLIST) $(PULP_FORMAL_VENV)/installed \
-		$(SV2LEAN_VENV)/installed sv2lean_lean
-	$(PULP_FORMAL) prove $* --scope $(SPEC_DIR)/$*/scope.yaml --flist $(FORMAL_FLIST) --backend sv2lean \
-		--sv2lean $(SV2LEAN) --lake "$(LAKE)" --builddir $(FORMAL_BUILDDIR)
+		$(SVLEAN_VENV)/installed svlean_lean
+	$(PULP_FORMAL) prove $* --scope $(SPEC_DIR)/$*/scope.yaml --flist $(FORMAL_FLIST) --backend svlean \
+		--svlean $(SVLEAN) --lake "$(LAKE)" --builddir $(FORMAL_BUILDDIR)
 
 $(LEAN_PREPARE): %.lean_prepare: $(FORMAL_FLIST) $(PULP_FORMAL_VENV)/installed \
-		$(SV2LEAN_VENV)/installed sv2lean_lean
+		$(SVLEAN_VENV)/installed svlean_lean
 	$(PULP_FORMAL) prepare $* --scope $(SPEC_DIR)/$*/scope.yaml --flist $(FORMAL_FLIST) \
-		--sv2lean $(SV2LEAN) --lake "$(LAKE)" --builddir $(FORMAL_BUILDDIR)
+		--svlean $(SVLEAN) --lake "$(LAKE)" --builddir $(FORMAL_BUILDDIR)
 
 lean_prove: $(LEAN_PROVE)
 
